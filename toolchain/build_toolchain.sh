@@ -132,6 +132,12 @@ set_opt() {   # set_opt <CT_SYMBOL> y|n
     sed -i -e "/^$1=/d" -e "/^# $1 is not set\$/d" .config
     if [ "$2" = "y" ]; then echo "$1=y" >> .config; else echo "# $1 is not set" >> .config; fi
 }
+# No progress bar: it redraws a spinner for every line the build tools print,
+# so the log of a non-interactive build (Docker, CI) runs to megabytes, and
+# BuildKit cuts a step's log at 2 MiB. This is a log setting, not part of the
+# recipe: it is set here, not in crosstool-ng.config, so that the recipe
+# fingerprint does not change.
+set_opt CT_LOG_PROGRESS_BAR n
 cp .config config.base
 set_opt CT_ONLY_DOWNLOAD y
 echo "Downloading source archives..."
