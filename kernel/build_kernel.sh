@@ -1,70 +1,73 @@
 #!/bin/bash
-# build_kernel.sh — Build Linux for Realtek RTL8196E (Lexra MIPS)
+# build_kernel.sh — Build Linux for the Realtek RTL8196E (Lexra RLX4181)
 #
-# Two coexisting kernel lines, selected by KERNEL (default 6.18):
-#   6.18 (production)   → patches-6.18/ files-6.18/ config-6.18-realtek.txt
-#   7.3  (experimental) → patches-7.3/  files-7.3/  config-7.3-realtek.txt
-# Output: kernel-img/<board>/kernel-<KERNEL>.img (zboot; in-tree decompressor).
+# Kernel lines are listed in lines.tsv (line, exact version, kernel.org dir).
+# Each line has patches-<line>/, files-<line>/ and configs/reference-<line>.config.
+# Output: vmlinux, vmlinuz.bin and, when CVIMG is set, a Realtek cvimg image.
 #
 # Usage:
-#   ./build_kernel.sh                        # 6.18 / lidl → kernel-img/lidl/kernel-6.18.img
-#   KERNEL=7.3 ./build_kernel.sh             # build the 7.3 line
-#   BOARD=sengled-e39-g8c ./build_kernel.sh  # build for the Sengled G4 board
+#   ./build_kernel.sh                        # default line, board lidl
+#   KERNEL=<line> ./build_kernel.sh          # another line from lines.tsv
+#   BOARD=sengled-e39-g8c ./build_kernel.sh  # another board devicetree
 #   ./build_kernel.sh clean                  # wipe build tree, rebuild from scratch
 #   ./build_kernel.sh menuconfig             # open menuconfig
 #   ./build_kernel.sh olddefconfig           # update .config non-interactively
 #   ./build_kernel.sh vmlinux                # build vmlinux only (no packaging)
 #   ./build_kernel.sh --help
 #
-#   BOARD=<name>   board devicetree built in (default: lidl; also sengled-e39-g8c).
-#   KERNEL=<line>  kernel line (default: 6.18; also 7.3).
+# Selection:
+#   KERNEL=<line>        kernel line (default: first row of lines.tsv).
+#   BOARD=<name>         board devicetree built in (default: lidl).
+#
+# What a consuming firmware passes (all optional):
+#   KCONFIG_FILE=<file>  full kernel config (default: configs/reference-<line>.config).
+#   IMEM_POLICY_DIR=<d>  directory holding <version>.tsv I-MEM policies; the one
+#                        matching the line's exact version is applied if present.
+#   IMEM_POLICY=<file>   exact policy file (overrides IMEM_POLICY_DIR).
+#   TEXT_LAYOUT_ROOT=<d> directory holding <version>/ text layouts (pads.patch,
+#                        layout.json); applied only together with a policy.
+#   TEXT_LAYOUT_DIR=<d>  exact layout directory (overrides TEXT_LAYOUT_ROOT).
+#   TOOLCHAIN_DIR=<d>    Lexra toolchain prefix (default: <platform>/x-tools/
+#                        mips-lexra-linux-musl). A mips-lexra-linux-musl-gcc already
+#                        on PATH takes precedence (Docker images).
+#   CVIMG=<file>         cvimg binary; without it no cvimg image is written.
+#   LOCALVERSION_BASE=<s> kernel localversion (default: -rtl8196e).
+#   BUILD_TAG=<s>        appended to the localversion and to the build tree name.
+#   BUILD_ROOT=<d>       where the tarball is fetched and the build tree lives
+#                        (default: this directory).
+#   IMAGE_OUT=<file>     cvimg image path (default: <BUILD_ROOT>/out/<board>/kernel-<line>.img).
+#
+# Download:
 #   KERNEL_MIRROR=<url>  base of a kernel.org mirror, the directory that holds
 #                  v6.x/ and v7.x/ (default: empty = https://cdn.kernel.org/pub/linux/kernel).
-#                  e.g. KERNEL_MIRROR=https://mirrors.ircam.fr/pub/linux/kernel
 #                  The tarball is always verified against the sha256sums.asc of the
 #                  same source; a truncated or corrupt download is deleted, never
 #                  extracted.
 #   KERNEL_DL_MIN_RATE=<bytes/s>  a transfer slower than this for 30 s is dropped
-#                  and resumed on a fresh connection (default 500000: one TCP flow
-#                  out of several can land on a degraded path and crawl at
-#                  100 KB/s while a new one runs at 40 MB/s). Lower it on a slow link.
+#                  and resumed on a fresh connection (default 500000).
 #   KERNEL_CURL_OPTS=<opts>  extra curl options for the download (default empty),
-#                  e.g. KERNEL_CURL_OPTS=-4 when the IPv6 path to the mirror is
-#                  degraded (seen 2026-09-14: IPv6 RTT 2-5 s, IPv4 40 MB/s to the
-#                  same host); the log prints the address actually used.
+#                  e.g. KERNEL_CURL_OPTS=-4 when the IPv6 path to the mirror is degraded.
 #   Add-a-board recipe: the realtek dts Makefile of the selected line.
-#
-# J. Nilo — February 2026, unified April 2026
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+PLATFORM_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+LINES_FILE="${SCRIPT_DIR}/lines.tsv"
 
 # ── Kernel line selection ─────────────────────────────────────────────────
-# KERNEL picks the line (default: 6.18, the shipped production line).
-# KERNEL_VERSION pins the exact stable point release (drives the tarball name);
-# KERNEL_MAJOR_MINOR is the family used in file/dir names (patches-<MM>/,
-# files-<MM>/, config-<MM>-realtek.txt, linux-<MM>-rtl8196e/) so point bumps
-# don't churn paths.
+# KERNEL picks a row of lines.tsv. KERNEL_VERSION pins the exact stable point
+# release (drives the tarball name); KERNEL_MAJOR_MINOR is the family used in
+# file/dir names so point bumps don't churn paths.
 
-KERNEL="${KERNEL:-6.18}"
-case "$KERNEL" in
-    6.18)
-        KERNEL_VERSION="6.18.66"        # exact tarball version
-        KERNEL_MAJOR_MINOR="6.18"       # stable family (paths, image name)
-        KERNEL_MAJOR="6.x"              # kernel.org /pub/linux/kernel/v${MAJOR}/
-        ;;
-    7.3)
-        KERNEL_VERSION="7.3.7"          # exact tarball version (linux-7.3.7.tar.xz)
-        KERNEL_MAJOR_MINOR="7.3"
-        KERNEL_MAJOR="7.x"
-        ;;
-    *)
-        echo "ERROR: unknown KERNEL '$KERNEL' (known lines: 6.18, 7.3)" >&2
-        exit 1
-        ;;
-esac
+lines_known() { awk -F '\t' '!/^#/ && NF >= 3 {printf "%s%s", sep, $1; sep=", "}' "$LINES_FILE"; }
+KERNEL="${KERNEL:-$(awk -F '\t' '!/^#/ && NF >= 3 {print $1; exit}' "$LINES_FILE")}"
+read -r KERNEL_MAJOR_MINOR KERNEL_VERSION KERNEL_MAJOR < <(
+    awk -F '\t' -v l="$KERNEL" '!/^#/ && $1 == l {print $1, $2, $3; exit}' "$LINES_FILE") || true
+if [ -z "${KERNEL_VERSION:-}" ] || [ -z "${KERNEL_MAJOR:-}" ]; then
+    echo "ERROR: unknown KERNEL '$KERNEL' (known lines: $(lines_known))" >&2
+    exit 1
+fi
 KERNEL_TARBALL="linux-${KERNEL_VERSION}.tar.xz"
 # Optional mirror: the directory that holds v6.x/, v7.x/ (trailing slash tolerated).
 KERNEL_MIRROR="${KERNEL_MIRROR:-}"
@@ -78,11 +81,13 @@ VANILLA_DIR="linux-${KERNEL_VERSION}"
 
 PATCHES_DIR="${SCRIPT_DIR}/patches-${KERNEL_MAJOR_MINOR}"
 FILES_DIR="${SCRIPT_DIR}/files-${KERNEL_MAJOR_MINOR}"
-CONFIG_FILE="${KCONFIG_FILE:-${SCRIPT_DIR}/config-${KERNEL_MAJOR_MINOR}-realtek.txt}"
-DEFAULT_IMEM_POLICY="${SCRIPT_DIR}/scripts/imem/policies/${KERNEL_VERSION}.tsv"
-IMEM_POLICY="${IMEM_POLICY:-$DEFAULT_IMEM_POLICY}"
+CONFIG_FILE="${KCONFIG_FILE:-${SCRIPT_DIR}/configs/reference-${KERNEL_MAJOR_MINOR}.config}"
+IMEM_TOOLS="${SCRIPT_DIR}/imem"
+# The platform ships no I-MEM policy: a policy depends on the consuming
+# firmware's config, toolchain and measured workload.
+IMEM_POLICY="${IMEM_POLICY:-${IMEM_POLICY_DIR:+${IMEM_POLICY_DIR}/${KERNEL_VERSION}.tsv}}"
 USE_IMEM_POLICY=false
-if [ "${IMEM_POLICY_DISABLE:-0}" != "1" ] && [ -f "$IMEM_POLICY" ] && \
+if [ "${IMEM_POLICY_DISABLE:-0}" != "1" ] && [ -n "$IMEM_POLICY" ] && [ -f "$IMEM_POLICY" ] && \
         [ "${IMEM_PROFILE:-0}" != "1" ] && [ "${IMEM_EMPTY:-0}" != "1" ]; then
     USE_IMEM_POLICY=true
 fi
@@ -90,16 +95,15 @@ fi
 # this exact release's hot functions back on benchmarked I-cache colours.
 # Production builds only — a layout is defined against the production link,
 # so it follows the release I-MEM policy and is skipped with it.
-DEFAULT_TEXT_LAYOUT_DIR="${SCRIPT_DIR}/scripts/imem/layouts/${KERNEL_VERSION}"
-TEXT_LAYOUT_DIR="${TEXT_LAYOUT_DIR:-$DEFAULT_TEXT_LAYOUT_DIR}"
+TEXT_LAYOUT_DIR="${TEXT_LAYOUT_DIR:-${TEXT_LAYOUT_ROOT:+${TEXT_LAYOUT_ROOT}/${KERNEL_VERSION}}}"
 USE_TEXT_LAYOUT=false
 if [ "${TEXT_LAYOUT_DISABLE:-0}" != "1" ] && [ "$USE_IMEM_POLICY" = true ] && \
-        [ -f "$TEXT_LAYOUT_DIR/pads.patch" ]; then
+        [ -n "$TEXT_LAYOUT_DIR" ] && [ -f "$TEXT_LAYOUT_DIR/pads.patch" ]; then
     USE_TEXT_LAYOUT=true
 fi
 # IMAGE depends on BOARD too; defined after the board selection below.
 
-TOOLCHAIN_DIR="${PROJECT_ROOT}/x-tools/mips-lexra-linux-musl"
+TOOLCHAIN_DIR="${TOOLCHAIN_DIR:-${PLATFORM_ROOT}/x-tools/mips-lexra-linux-musl}"
 # Add toolchain to PATH only if not already available (avoids GLIBC mismatch in Docker)
 if ! command -v mips-lexra-linux-musl-gcc >/dev/null 2>&1; then
     export PATH="${TOOLCHAIN_DIR}/bin:$PATH"
@@ -107,37 +111,19 @@ fi
 export ARCH=mips
 export CROSS_COMPILE=mips-lexra-linux-musl-
 
-# cvimg only — no lzma or lzma-loader needed (zboot uses in-tree decompressor)
-BUILD_ENV="${PROJECT_ROOT}/1-Build-Environment/11-realtek-tools"
-DOCKER_TOOLS="/home/builder/realtek-tools"
-
-CVIMG=""
-for dir in "$DOCKER_TOOLS" "$BUILD_ENV"; do
-    [ -x "${dir}/bin/cvimg" ] && CVIMG="${dir}/bin/cvimg" && break
-done
-# Auto-build cvimg if not found
-if [ -z "$CVIMG" ]; then
-    CVIMG_SRC="${BUILD_ENV}/cvimg/cvimg.c"
-    if [ -f "$CVIMG_SRC" ]; then
-        if ! command -v gcc >/dev/null 2>&1; then
-            echo "Error: gcc not found (needed to compile cvimg)." >&2
-            echo "Install it with: sudo apt install gcc" >&2
-            exit 1
-        fi
-        echo "cvimg not found — building it..."
-        # Clear a dangling symlink left by the Docker entrypoint when reusing the
-        # same workspace from the host (target /home/builder/... only exists in-container).
-        [ -L "${BUILD_ENV}/bin" ] && [ ! -d "${BUILD_ENV}/bin" ] && rm -f "${BUILD_ENV}/bin"
-        mkdir -p "${BUILD_ENV}/bin"
-        if gcc -std=c99 -Wall -O2 -D_GNU_SOURCE -o "${BUILD_ENV}/bin/cvimg" "$CVIMG_SRC"; then
-            CVIMG="${BUILD_ENV}/bin/cvimg"
-            echo "cvimg built."
-        fi
-    fi
+# cvimg (Realtek image header) is supplied by the consuming firmware; without
+# it the build stops at vmlinuz.bin. zboot uses the in-tree decompressor, so no
+# lzma-loader is needed.
+CVIMG="${CVIMG:-}"
+if [ -n "$CVIMG" ] && [ ! -x "$CVIMG" ]; then
+    echo "ERROR: CVIMG is not an executable file: $CVIMG" >&2
+    exit 1
 fi
 
-CVIMG_BURN_ADDR="0x00020000"
-SIGNATURE="cs6c"
+# cvimg header fields expected by the RTL8196E boot code (burn address of the
+# kernel partition, image signature); a firmware with another layout overrides them.
+CVIMG_BURN_ADDR="${CVIMG_BURN_ADDR:-0x00020000}"
+SIGNATURE="${CVIMG_SIGNATURE:-cs6c}"
 
 # ── Board selection ───────────────────────────────────────────────────────
 # One dtb per board (BUILTIN_DTB): BOARD maps to the matching entry of the
@@ -157,10 +143,15 @@ esac
 # Pre-built image slot for this (board, kernel) pair. build_kernel.sh writes
 # straight into the shippable kernel-img/<board>/kernel-<line>.img layout that
 # the flash scripts resolve from BOARD/KERNEL (see lib/kernel_image.sh).
-IMAGE="${IMAGE_OUT:-${SCRIPT_DIR}/kernel-img/${BOARD}/kernel-${KERNEL_MAJOR_MINOR}.img}"
+BUILD_ROOT="${BUILD_ROOT:-$SCRIPT_DIR}"
+case "$BUILD_ROOT" in
+	/*) ;;
+	*) BUILD_ROOT="$(pwd)/${BUILD_ROOT}" ;;
+esac
+IMAGE="${IMAGE_OUT:-${BUILD_ROOT}/out/${BOARD}/kernel-${KERNEL_MAJOR_MINOR}.img}"
 case "$IMAGE" in
 	/*) ;;
-	*) IMAGE="${SCRIPT_DIR}/${IMAGE}" ;;
+	*) IMAGE="$(pwd)/${IMAGE}" ;;
 esac
 
 # ── Option parsing ────────────────────────────────────────────────────────
@@ -177,19 +168,16 @@ for arg in "$@"; do
         olddefconfig) DO_OLDDEFCONFIG=true ;;
         vmlinux|no-package) BUILD_VMLINUX_ONLY=true ;;
         --help|-h)
-            sed -n '2,16p' "$0" | sed 's|^# \{0,1\}||'
+            sed -n '2,/^$/p' "$0" | sed 's|^# \{0,1\}||'
             exit 0
             ;;
         *) echo "Unknown option: $arg (use --help)"; exit 1 ;;
     esac
 done
 
-# Stamp the firmware release (../VERSION, the single source of truth) into
-# the kernel localversion: `uname -r` reads e.g. 6.18.35-rtl8196e-v3.8.3,
-# so the kernel partition self-identifies after a kernel-only reflash —
-# /userdata/etc/version describes the userdata partition and legitimately
-# goes stale on partial flashes (issue #120 feedback).
-FW_VERSION="$(head -n1 "${SCRIPT_DIR}/../VERSION" 2>/dev/null)"
+# Kernel localversion: the consuming firmware may stamp its own release in it
+# (LOCALVERSION_BASE=-rtl8196e-v<release> gives `uname -r` = 6.18.x-rtl8196e-v<release>).
+LOCALVERSION_BASE="${LOCALVERSION_BASE:--rtl8196e}"
 BUILD_TAG="${BUILD_TAG:-}"
 case "$BUILD_TAG" in
     ""|*[!A-Za-z0-9._-]*)
@@ -199,8 +187,8 @@ case "$BUILD_TAG" in
         }
         ;;
 esac
-export LOCALVERSION="-rtl8196e${FW_VERSION:+-v${FW_VERSION}}${BUILD_TAG:+-${BUILD_TAG}}"
-BUILD_DIR="${SCRIPT_DIR}/linux-${KERNEL_MAJOR_MINOR}${BUILD_TAG:+-${BUILD_TAG}}-rtl8196e"
+export LOCALVERSION="${LOCALVERSION_BASE}${BUILD_TAG:+-${BUILD_TAG}}"
+BUILD_DIR="${BUILD_ROOT}/linux-${KERNEL_MAJOR_MINOR}${BUILD_TAG:+-${BUILD_TAG}}-rtl8196e"
 
 echo "==================================================================="
 echo "  Linux ${KERNEL_VERSION} — RTL8196E — driver: rtl8196e"
@@ -212,7 +200,7 @@ echo ""
 
 if ! command -v ${CROSS_COMPILE}gcc >/dev/null 2>&1; then
     echo "ERROR: Lexra toolchain not found: ${CROSS_COMPILE}gcc"
-    echo "  Build it: cd ../../1-Build-Environment/10-lexra-toolchain && ./build_toolchain.sh"
+    echo "  Build it: ${PLATFORM_ROOT}/toolchain/build_toolchain.sh, or set TOOLCHAIN_DIR"
     exit 1
 fi
 echo "Toolchain: $(${CROSS_COMPILE}gcc --version | head -1)"
@@ -229,7 +217,12 @@ fi
 echo "Build dir:   $BUILD_DIR"
 echo "Patches dir: $(basename "$PATCHES_DIR")"
 echo "Files dir:   $(basename "$FILES_DIR")"
-echo "Config file: $(basename "$CONFIG_FILE")"
+echo "Config file: $CONFIG_FILE"
+if [ "$USE_IMEM_POLICY" = true ]; then
+    echo "I-MEM:       policy $IMEM_POLICY${USE_TEXT_LAYOUT:+$([ "$USE_TEXT_LAYOUT" = true ] && echo ", layout $TEXT_LAYOUT_DIR")}"
+else
+    echo "I-MEM:       no release policy"
+fi
 echo "Board:       ${BOARD} (${BOARD_DTB_SYM})"
 echo ""
 
@@ -247,7 +240,8 @@ fi
 if [ ! -f "$BUILD_DIR/Makefile" ]; then
     echo "--- Preparing kernel tree ---"
     echo ""
-    cd "$SCRIPT_DIR"
+    mkdir -p "$BUILD_ROOT"
+    cd "$BUILD_ROOT"
 
     # Download (resumable, retried: the kernel.org CDN can stall silently for
     # minutes) and verify against the source's own sha256sums.asc before
@@ -313,7 +307,7 @@ if [ ! -f "$BUILD_DIR/Makefile" ]; then
         echo "Applying text layout pads: $(basename "$TEXT_LAYOUT_DIR")/pads.patch"
         patch_out="$(patch -p1 -f --no-backup-if-mismatch < "$TEXT_LAYOUT_DIR/pads.patch" 2>&1)" || {
             printf '%s\n' "$patch_out" >&2
-            echo "ERROR: text layout pads failed to apply (regenerate with scripts/imem/propose_text_pads.py)" >&2
+            echo "ERROR: text layout pads failed to apply (regenerate with imem/propose_text_pads.py)" >&2
             exit 1
         }
         if printf '%s\n' "$patch_out" | \
@@ -475,7 +469,7 @@ if [ "$USE_IMEM_POLICY" = true ]; then
     # A previous incremental build leaves the transformed objects in place.
     # Restore their pristine forms before make so changed sources can rebuild;
     # apply_local_holes refreshes those backups after make, before relinking.
-    python3 "${SCRIPT_DIR}/scripts/imem/apply_local_holes.py" \
+    python3 "${IMEM_TOOLS}/apply_local_holes.py" \
         --policy "$IMEM_POLICY" --build-dir "$BUILD_DIR" --reset
 elif [ -f "$POLICY_STAMP" ]; then
     echo "ERROR: this build tree contains a release I-MEM policy; rebuild with clean" >&2
@@ -548,7 +542,7 @@ if ! make ARCH=$ARCH CROSS_COMPILE=$CROSS_COMPILE LZMA="$SYS_LZMA" \
 fi
 
 if [ "$USE_IMEM_POLICY" = true ]; then
-    python3 "${SCRIPT_DIR}/scripts/imem/apply_local_holes.py" \
+    python3 "${IMEM_TOOLS}/apply_local_holes.py" \
         --policy "$IMEM_POLICY" --build-dir "$BUILD_DIR" \
         --report "$BUILD_DIR/.imem-policy-report.json"
     policy_count="$(awk -F '\t' '!/^#/ && NF == 2 {n++} END {print n+0}' "$IMEM_POLICY")"
@@ -564,7 +558,7 @@ if [ "$USE_IMEM_POLICY" = true ]; then
         echo "ERROR: I-MEM policy relink failed" >&2
         exit 1
     fi
-    python3 "${SCRIPT_DIR}/scripts/imem/verify_policy.py" \
+    python3 "${IMEM_TOOLS}/verify_policy.py" \
         --build-dir "$BUILD_DIR" --policy "$IMEM_POLICY" \
         --report "$BUILD_DIR/.imem-policy-report.json" --cross "$CROSS_COMPILE"
     printf '%s\n' "$POLICY_HASH" >"$POLICY_STAMP"
@@ -577,7 +571,7 @@ if [ "$USE_TEXT_LAYOUT" = true ] && [ "${TEXT_LAYOUT_RECORD:-0}" != "1" ]; then
         exit 1
     fi
     echo "Verifying text layout $(basename "$TEXT_LAYOUT_DIR")..."
-    python3 "${SCRIPT_DIR}/scripts/imem/text_layout.py" verify \
+    python3 "${IMEM_TOOLS}/text_layout.py" verify \
         --build-dir "$BUILD_DIR" --layout "$TEXT_LAYOUT_DIR/layout.json" \
         --pads-patch "$TEXT_LAYOUT_DIR/pads.patch" --cross "$CROSS_COMPILE" || exit 1
 fi
@@ -592,7 +586,7 @@ echo ""
 # This is a hardware invariant, so gate every I-MEM build, independently of
 # whether it uses the historical placement or an optimized manifest.
 if grep -q '^CONFIG_RTL8196E_IMEM=y' .config; then
-    python3 "${SCRIPT_DIR}/scripts/imem/scan_dynamic_code.py" \
+    python3 "${IMEM_TOOLS}/scan_dynamic_code.py" \
         --reference "$BUILD_DIR" --config "$BUILD_DIR/.config" \
         --cross "$CROSS_COMPILE" --gate-window
     echo ""
@@ -609,14 +603,14 @@ fi
 # Usage: EXPECT_IN_VMLINUX='some string' ./build_kernel.sh
 if [ -n "${EXPECT_IN_VMLINUX:-}" ]; then
     if strings -a vmlinux | grep -qF -- "$EXPECT_IN_VMLINUX"; then
-        echo "vmlinux contient bien: $EXPECT_IN_VMLINUX"
+        echo "vmlinux contains: $EXPECT_IN_VMLINUX"
     else
         echo ""
         echo "=== STALE BUILD ==="
-        echo "vmlinux ne contient PAS: $EXPECT_IN_VMLINUX"
-        echo "L'objet concerne est probablement plus recent que sa source."
-        echo "Remede: rm l'objet dans $BUILD_DIR, touch la source dans"
-        echo "${FILES_DIR}, puis relancer."
+        echo "vmlinux does NOT contain: $EXPECT_IN_VMLINUX"
+        echo "The object involved is probably newer than its source."
+        echo "Fix: rm the object in $BUILD_DIR, touch the source in"
+        echo "${FILES_DIR}, then rerun."
         exit 1
     fi
 fi
@@ -628,14 +622,6 @@ fi
 
 # ── Packaging (zboot) ──────────────────────────────────────────────────────
 
-if [ -z "$CVIMG" ]; then
-    echo "WARNING: cvimg not found; skipping image creation."
-    echo "  Build cvimg in: ${BUILD_ENV}/"
-    exit 0
-fi
-
-mkdir -p "$(dirname "$IMAGE")"
-rm -f "$IMAGE"
 echo "Packaging (zboot)..."
 
 VMLINUZ_ELF="vmlinuz"
@@ -661,6 +647,18 @@ ${CROSS_COMPILE}objcopy -O binary \
 vmlinuz_size=$(stat -c%s vmlinuz.bin)
 vmlinux_size=$(stat -c%s vmlinux)
 
+if [ -z "$CVIMG" ]; then
+    echo ""
+    echo "  vmlinux      : $(numfmt --to=iec-i --suffix=B "$vmlinux_size")"
+    echo "  vmlinuz.bin  : $(numfmt --to=iec-i --suffix=B "$vmlinuz_size")  (decompressor + LZMA kernel)"
+    echo ""
+    echo "No CVIMG given: stopping at $BUILD_DIR/vmlinuz.bin (entry $VMLINUZ_ENTRY)."
+    exit 0
+fi
+
+mkdir -p "$(dirname "$IMAGE")"
+rm -f "$IMAGE"
+
 $CVIMG \
     -i vmlinuz.bin \
     -o "$IMAGE" \
@@ -677,8 +675,3 @@ echo "  vmlinuz.bin  : $(numfmt --to=iec-i --suffix=B "$vmlinuz_size")  (decompr
 echo "  Final image  : $(numfmt --to=iec-i --suffix=B "$img_size")"
 echo ""
 echo "Image ready: $IMAGE"
-if [ "$BOARD" = "lidl" ] && [ "$KERNEL_MAJOR_MINOR" = "6.18" ]; then
-    echo "Flash with:  ./flash_kernel.sh"
-else
-    echo "Flash with:  BOARD=${BOARD} KERNEL=${KERNEL_MAJOR_MINOR} ./flash_kernel.sh"
-fi

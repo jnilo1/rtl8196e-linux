@@ -1,5 +1,5 @@
 #!/bin/bash
-# lint_patches.sh — from-clean dry-run of a kernel line's patch set (6.18 or 7.3).
+# lint_patches.sh — from-clean dry-run of a kernel line's patch set (lines.tsv).
 #
 # Why this exists: build_kernel.sh only feeds patches-6.18/*.patch to patch(1)
 # when it extracts a *fresh* tree (`if [ ! -f "$BUILD_DIR/Makefile" ]`). Every
@@ -7,7 +7,7 @@
 # rsyncs files-6.18/ over it — so a patch file that has gone malformed is never
 # re-exercised locally. A bad hunk can therefore sit green in the repo until
 # someone (a contributor on a clean checkout) does a from-clean build and hits
-# it. That is exactly how the drivers-gpio-Kconfig.patch off-by-one (#136)
+# it. That is exactly how the drivers-gpio-Kconfig.patch off-by-one (rtl8196e-gateway issue #136)
 # escaped: introduced by the gpio v1.2 audit edit, invisible to every reused-tree
 # build after it.
 #
@@ -17,8 +17,8 @@
 # would succeed. It catches malformed hunk headers, rejects, and context drift
 # across point releases — none of which a reused-tree build can see.
 #
-# Usage:  ./lint_patches.sh             # 6.18 line (default)
-#         KERNEL=7.3 ./lint_patches.sh  # 7.3 line
+# Usage:  ./lint_patches.sh                 # default line (first row of lines.tsv)
+#         KERNEL=<line> ./lint_patches.sh   # another line from lines.tsv
 # Exit:   0 = all patches apply clean from-clean; 1 = at least one would fail.
 #
 # Zero project deps: only patch, wget, tar, xz. Caches the tarball next to
@@ -33,28 +33,15 @@ indent_output() {
 }
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-BUILD="${SCRIPT_DIR}/build_kernel.sh"
+LINES_FILE="${SCRIPT_DIR}/lines.tsv"
 
-# Single source of truth: pull the version constants for the selected KERNEL
-# line straight out of build_kernel.sh's `case "$KERNEL"` block, so this guard
-# can never test a different kernel than the build does. (The constants are
-# indented inside the case branch, hence the branch-aware parse rather than a
-# line-anchored grep.)
-KERNEL="${KERNEL:-6.18}"
-branch_field() {
-    # Print <var>'s value from inside build_kernel.sh's `${KERNEL})` case branch.
-    awk -v line="$KERNEL" -v var="$1" '
-        $0 ~ "^[[:space:]]*"line"\\)"     { inb=1; next }
-        inb && /;;/                       { inb=0 }
-        inb && $0 ~ "^[[:space:]]*"var"=" { v=$0; sub(/^[^"]*"/,"",v); sub(/".*/,"",v); print v; exit }
-    ' "$BUILD"
-}
-KERNEL_VERSION="$(branch_field KERNEL_VERSION)"
-KERNEL_MAJOR="$(branch_field KERNEL_MAJOR)"
-KERNEL_MAJOR_MINOR="$(branch_field KERNEL_MAJOR_MINOR)"
-
-if [ -z "$KERNEL_VERSION" ] || [ -z "$KERNEL_MAJOR" ]; then
-    echo "ERROR: could not read KERNEL_VERSION/KERNEL_MAJOR from build_kernel.sh" >&2
+# Single source of truth: the kernel line table shared with build_kernel.sh,
+# so this guard can never test a different kernel than the build does.
+KERNEL="${KERNEL:-$(awk -F '\t' '!/^#/ && NF >= 3 {print $1; exit}' "$LINES_FILE")}"
+read -r KERNEL_MAJOR_MINOR KERNEL_VERSION KERNEL_MAJOR < <(
+    awk -F '\t' -v l="$KERNEL" '!/^#/ && $1 == l {print $1, $2, $3; exit}' "$LINES_FILE") || true
+if [ -z "${KERNEL_VERSION:-}" ] || [ -z "${KERNEL_MAJOR:-}" ]; then
+    echo "ERROR: unknown KERNEL '$KERNEL' (see $LINES_FILE)" >&2
     exit 1
 fi
 

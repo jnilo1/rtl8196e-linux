@@ -13,13 +13,10 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-# Determine project root (parent of 1-Build-Environment)
-if [ -n "$PROJECT_ROOT" ]; then
-    # Use environment variable if set
-    :
-else
-    # Auto-detect: go up from 10-lexra-toolchain -> 1-Build-Environment -> project root
-    PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# Install root: PROJECT_ROOT if set (a consuming firmware passes its own),
+# otherwise the root of this repository (parent of toolchain/).
+if [ -z "$PROJECT_ROOT" ]; then
+    PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 fi
 
 TOOLCHAIN_PREFIX="${PROJECT_ROOT}/x-tools/mips-lexra-linux-musl"

@@ -1,0 +1,12 @@
+# Toolchain install (toolchain/build_toolchain.sh)
+x-tools/
+
+# Kernel build trees, tarballs and outputs (kernel/build_kernel.sh)
+kernel/linux-*/
+kernel/*.tar.xz
+kernel/*.sha256sums
+kernel/out/
+
+# I-MEM optimizer work products and Python bytecode
+imem-work/
+__pycache__/

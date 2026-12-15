@@ -1,0 +1,14 @@
+# Kernel lines supported by this platform: one line per stable family.
+#
+#   line   the family used in directory and file names: patches-<line>/,
+#          files-<line>/, configs/reference-<line>.config, linux-<line>-rtl8196e/
+#   version the exact kernel.org point release the patches apply to
+#          (offset 0, no fuzz); drives the tarball name
+#   major  the kernel.org directory that holds the tarball (v<major>/)
+#
+# Adding a line (e.g. 7.x): add patches-<line>/, files-<line>/ and
+# configs/reference-<line>.config, then one row here. build_kernel.sh and
+# lint_patches.sh read this table and nothing else.
+#
+# line	version	major
+6.18	6.18.66	6.x
