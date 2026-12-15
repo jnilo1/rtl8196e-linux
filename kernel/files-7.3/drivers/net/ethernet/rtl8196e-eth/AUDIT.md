@@ -32,8 +32,8 @@ reference them. The bench tables of the rejected A0 experiments (F6,
 F11/F13/F15, the three ETHDRV-003 patch variants) are in the superseded
 `AUDIT.md`, readable in the public release tag v3.10.0
 (`git show v3.10.0:<path of this file>`). Per-release throughput is in
-`PERFORMANCE.md`; the per-version bench entries cited below are in
-PERFORMANCE.md, History (tag v4.4.0).
+rtl8196e-gateway's `PERFORMANCE.md`; the per-version bench entries cited below are in
+rtl8196e-gateway's PERFORMANCE.md, History (tag v4.4.0).
 
 Scope: single netdev (`eth0`, port 4 on the Lidl board), NAPI + GRO-defer
 tuning, KSEG1 (uncached) descriptor rings over KSEG0 (cached) descriptor
@@ -118,7 +118,7 @@ one characterised case — unfragmented IPv4 **UDP** with **both**
 (TCP, VLAN, IPv6, fragments) is validated by the stack. `NETIF_F_RXCSUM`
 is advertised and honoured, so the policy is togglable with `ethtool -K`.
 The isolated cost, from a same-build runtime A/B (blanket vs gated) at P8,
-is ~4.4 % under parallel load and ~2 % single-stream (PERFORMANCE.md,
+is ~4.4 % under parallel load and ~2 % single-stream (rtl8196e-gateway's PERFORMANCE.md,
 History (tag v4.4.0), driver v2.23). CSCR has no "reject bad L3/L4 toward
 CPU" bit (SDK V3.4.7.3, `rtl8196e_regs.h`) — hence a software policy, not
 a hardware gate. This section is the reference for ETHDRV-003.
@@ -407,7 +407,7 @@ in v2.24.
 | ETH-S02 | done v2.10 | bring-up scaffolding removed (`dbg_timer`, `tx_debug_once`, four `tx_dbg_*` ethtool slots, ISR `dbg_irqs`, `rtl8196e_force_trap`, the `rtl8196e_debug` parameter, six dbg-only ring accessors; −~190 lines). `rtl8196e_tx_kicks_*` stats are bench telemetry and stay. Closes ETHDRV-011 |
 | ETH-S03 | done v2.11 | one-time SoC bring-up (`rtl8196e_hw_init()`: pinmux, switch-clock toggle with its 650 ms of sleeps, MEMCR, FULL_RST, L2 table clear) moved from `ndo_open` to probe, before the ETHDRV-010 quiesce; `open()` >1 s → ~30 ms. nRST verified after a down/up flap |
 | ETH-S04 | done v2.10 | dead defines dropped (`PIN_MUX_SEL`/`PIN_MUX_SEL2`, `TX_ALL_DONE_IE_ALL`/`IP_ALL`, `PortStatusNWayEnable`); Kconfig help figures → 94/73; `depends on !RTL819X` dropped (symbol absent from the 6.18 tree) |
-| ETH-S05 | done v2.13, kept after bench gate | BQL on the single TX queue: `netdev_sent_queue` after a final submit, `netdev_completed_queue` at the three reclaim sites, `netdev_reset_queue` next to every ring reset. Both sides count `skb->len`. Gate: RX 94.0 / P4 93.8 / P8 93.9 / TX 69.5, limit converged ~2.5 KB; ≤1 % cost (PERFORMANCE.md, History (tag v4.4.0), v2.13). Correctness rule: `DESIGN.md` invariant 5 corollary |
+| ETH-S05 | done v2.13, kept after bench gate | BQL on the single TX queue: `netdev_sent_queue` after a final submit, `netdev_completed_queue` at the three reclaim sites, `netdev_reset_queue` next to every ring reset. Both sides count `skb->len`. Gate: RX 94.0 / P4 93.8 / P8 93.9 / TX 69.5, limit converged ~2.5 KB; ≤1 % cost (rtl8196e-gateway's PERFORMANCE.md, History (tag v4.4.0), v2.13). Correctness rule: `DESIGN.md` invariant 5 corollary |
 | ETH-S06 | done v2.10 | never-set `rtl8196e_hw.base` dropped; `(void)hw` casts removed, `hw` parameter kept (F16) |
 | ETH-S07 | done v2.10 | `tx_submit` no longer takes `flags`; `PKTHDR_USED | PKT_OUTGOING` owned by the ring layer |
 

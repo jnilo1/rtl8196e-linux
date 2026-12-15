@@ -8,7 +8,7 @@
 
 Architecture reference for the from-scratch Ethernet driver. Findings
 and audit history live in `AUDIT.md`; the goals/non-goals contract is
-`SPECIFICATIONS.md`; per-release throughput is in `PERFORMANCE.md` and the
+`SPECIFICATIONS.md`; per-release throughput is in rtl8196e-gateway's `PERFORMANCE.md` and the
 tuning rationale in its archived history (all in this directory).
 
 ---
@@ -124,7 +124,7 @@ as intentional (F17/ETHDRV-006; ETH-S01 tracks the ioremap cleanup).
    three reclaim sites (opportunistic xmit, xmit-retry, NAPI); both
    sides count `skb->len`. BQL keeps the *in-driver* queue shallow so
    bulk traffic cannot bury latency-sensitive frames in the 128-deep
-   ring — see the archived performance record (`PERFORMANCE.md`, "History") (the ring can hold ~15 ms of buffering;
+   ring — see the archived performance record (rtl8196e-gateway's `PERFORMANCE.md`, "History") (the ring can hold ~15 ms of buffering;
    BQL's limit converges to ~2.5 KB ≈ ~0.2 ms under load). On this box
    that latency budget matters: the UART↔TCP bridge's EZSP/CPC/Spinel
    control frames share eth0 with any bulk transfer, and their protocol
@@ -148,7 +148,7 @@ the poll re-arms it while the queue stays stopped. Once the queue drains,
 `netif_xmit_stopped()` is false and the timer lapses — bounded, never runs
 on a moving queue. The arm is guarded by `timer_pending()` so the TX hot
 path pays nothing once armed (an unconditional `mod_timer` per packet cost
-~5 % TX on this CPU; see the archived performance record (`PERFORMANCE.md`, "History")).
+~5 % TX on this CPU; see the archived performance record (rtl8196e-gateway's `PERFORMANCE.md`, "History")).
 
 ### RX (`rtl8196e_ring_rx_poll` from NAPI, `__iram`)
 
@@ -356,7 +356,7 @@ down/up recovers).
 | `__iram` (`asm/mach-realtek/imem.h`) | arch overlay | marks the hot functions (xmit, poll, ISR, ring ops) for the historical default placement in the 16 KB zero-wait I-MEM. Release builds disable that placement and apply the per-version I-MEM policy (`scripts/imem/policies/`), which is selected from profiles; `__iram` is then empty |
 | `dma_cache_*` (`asm/cacheflush.h`) | MIPS arch | the entire coherency model of §3 |
 | S10network (userdata) | rootfs/userdata | persists the random MAC across boots (`ifconfig hw ether` at boot) |
-| `scripts/test_rtl8196e_eth.sh` | `32-Kernel/scripts/` | the mandatory regression gate (OTBR stopped); current figures in `PERFORMANCE.md`, release floors `THR_TX_FLOOR`/`THR_RX_FLOOR` in `bench_release_iperf3.sh` |
+| `scripts/test_rtl8196e_eth.sh` | `32-Kernel/scripts/` | the mandatory regression gate (OTBR stopped); current figures in rtl8196e-gateway's `PERFORMANCE.md`, release floors `THR_TX_FLOOR`/`THR_RX_FLOOR` in `bench_release_iperf3.sh` |
 
 ### Measuring inside the driver
 

@@ -8,7 +8,7 @@
 
 Goals/non-goals contract and externally observable behaviour of the
 driver. The architecture rationale lives in `DESIGN.md`, findings and
-audit history in `AUDIT.md`, per-release throughput in `PERFORMANCE.md`
+audit history in `AUDIT.md`, per-release throughput in rtl8196e-gateway's `PERFORMANCE.md`
 (all in this directory).
 
 ---
@@ -28,7 +28,7 @@ audit history in `AUDIT.md`, per-release throughput in `PERFORMANCE.md`
 - QoS / multiple queues / netfilter offload / L3-L4 hardware acceleration.
 - Multiple hardware VLANs (single netdev only).
 - Scatter-gather (`NETIF_F_SG` not advertised on the production driver — the
-  HW supports it, see "Levers explored" in the archived performance record (`PERFORMANCE.md`, "History") and the
+  HW supports it, see "Levers explored" in the archived performance record (rtl8196e-gateway's `PERFORMANCE.md`, "History") and the
   `feat/tx-throughput` archive branch for the rejected SG implementation).
 - XDP.
 
@@ -171,7 +171,7 @@ The four `.c` files build into `rtl8196e_eth.o` (`Makefile` in this directory).
     `start_xmit`), so a descriptor flipped after the TX engine parked is
     never left unkicked past the current burst — even on an RX-silent link.
   - Coalescing introduced in v3.4.1; cf. "Levers explored" in
-    the archived performance record (`PERFORMANCE.md`, "History").
+    the archived performance record (rtl8196e-gateway's `PERFORMANCE.md`, "History").
 - TX reclaim (`rtl8196e_ring_tx_reclaim()`):
   - Called from NAPI poll with `napi_budget > 0` (uses `napi_consume_skb`
     for batched SKB freeing).
@@ -353,7 +353,7 @@ model provides the required single writer.
 
 ## 15. Verification
 
-Current per-release throughput is in the tables of `PERFORMANCE.md`;
+Current per-release throughput is in the tables of rtl8196e-gateway's `PERFORMANCE.md`;
 this section does not restate it. Release gate
 (`scripts/bench_release_iperf3.sh`, which quiesces OTBR and the radio path itself):
 
@@ -379,6 +379,6 @@ Functional checks:
 - No warnings in dmesg.
 - `/proc/irq/<eth>/spurious` stays at 0 unhandled (F7/F14 gate).
 
-See the archived performance record (`PERFORMANCE.md`, "History") for the full per-phase TX path decomposition,
+See the archived performance record (rtl8196e-gateway's `PERFORMANCE.md`, "History") for the full per-phase TX path decomposition,
 asymptote analysis, and the four orthogonal-levers tracks measured in
 the v3.4.1 perf session.

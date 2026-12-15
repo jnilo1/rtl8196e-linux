@@ -33,7 +33,7 @@ Everything in this repository is written in **English**: code, comments, documen
 - Non-coherent write-back L1: every DMA path flushes and invalidates by hand. This is the biggest source of Ethernet corruption on this platform; `rtl8196e-eth` is the reference for any new DMA code.
 - Never substitute a stock `mips-linux-gnu-gcc`: it emits instructions the core does not have.
 
-`docs/PORTING.md` is the checklist for a new kernel line: what the patch set relies on in mainline, the API drift to expect, and how to debug a port that does not boot or does not probe.
+`docs/PORTING.md` is the checklist for a new kernel line (`docs/POST-MORTEM-6.18.md` is the full account of the 5.10 → 6.18 port it was distilled from): what the patch set relies on in mainline, the API drift to expect, and how to debug a port that does not boot or does not probe.
 
 ## Custom drivers
 
@@ -53,7 +53,7 @@ From-scratch rewrites on modern kernel APIs (devicetree, platform drivers, regma
 
 There is no pinctrl driver: pin muxing is done ad hoc by the consumers — `8250_rtl819x` (`PIN_MUX_SEL` bits 1/3/6 via syscon), `gpio-rtl819x` (pads B2–B6 via `PIN_MUX_SEL_2`), `rtl8196e-eth` (`PIN_MUX_SEL` bits [4:3]) and the uart-bridge pulse paths.
 
-Each driver directory carries its `DESIGN.md` and `AUDIT.md` (plus `SPECIFICATIONS.md`, `PERFORMANCE.md`, `README.md`, `SECURITY.md` or `VALIDATION.md` where they exist). Read `DESIGN.md`, `SPECIFICATIONS.md` and `AUDIT.md` before changing a driver, and update them with the change. For an independent audit, invert the order: read the source, record the findings, only then open `AUDIT.md`.
+Each driver directory carries its `DESIGN.md` and `AUDIT.md` (plus `SPECIFICATIONS.md`, `README.md`, `SECURITY.md` or `VALIDATION.md` where they exist). Throughput figures are not kept here: they depend on a firmware's configuration and I-MEM policy, and rtl8196e-gateway records its own in its `PERFORMANCE.md`. Read `DESIGN.md`, `SPECIFICATIONS.md` and `AUDIT.md` before changing a driver, and update them with the change. For an independent audit, invert the order: read the source, record the findings, only then open `AUDIT.md`.
 
 A driver's version string, its banner and its documentation move together. A driver at release candidate `rcN` goes to exactly `rcN + 1`; do not open a second numbering scheme.
 
@@ -67,7 +67,7 @@ The legacy Realtek SDK (V3.4.7.3) is the behavioural-parity reference for the Et
 
 ## Hot paths
 
-`rtl8196e_ring_rx_poll`, `rtl8196e_start_xmit`, the Ethernet ISR and the UART paths run from I-MEM on the gateway, whose policies have little slack. An optional feature must cost nothing to a configuration that does not enable it: gate it at compile time (Kconfig + `IS_ENABLED()`), and check with the feature off that those functions disassemble to the same instructions (`objdump -d` without `-r`, addresses stripped; byte compares of MIPS o32 objects are meaningless because REL relocations keep their addend in the instruction).
+On the gateway, `rtl8196e_ring_rx_poll` runs from I-MEM under the shipped policies, and `rtl8196e_start_xmit`, the Ethernet ISR and the UART paths are hot paths a policy may also place there; the 16 KiB window has little slack. An optional feature must cost nothing to a configuration that does not enable it: gate it at compile time (Kconfig + `IS_ENABLED()`), and check with the feature off that those functions disassemble to the same instructions (`objdump -d` without `-r`, addresses stripped; byte compares of MIPS o32 objects are meaningless because REL relocations keep their addend in the instruction).
 
 ## Build trees
 

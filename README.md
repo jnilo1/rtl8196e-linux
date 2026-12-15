@@ -20,7 +20,8 @@ kernel/
   configs/                 reference configuration per line
   imem/                    I-MEM placement tools (policies belong to each firmware)
   scripts/                 maintenance tools (extract_patches.sh)
-docs/                      PORTING.md: what carries over to a new kernel line, how to debug a port
+docs/                      PORTING.md: what carries over to a new kernel line, how to debug a port;
+                           POST-MORTEM-6.18.md: the 5.10 → 6.18 port it was distilled from
 ```
 
 ## Toolchain

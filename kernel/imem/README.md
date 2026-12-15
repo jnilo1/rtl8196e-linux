@@ -4,6 +4,14 @@ These tools implement the bounded I-MEM procedure for a new kernel release.
 Generated references, raw profiles, candidates and benchmark results live below
 `imem-work/` and are deliberately ignored by git.
 
+This directory holds the tools only: profile decoding, selection, hole and
+policy checks, text layouts. The campaign that drives them on hardware — the
+shell scripts named below (`build_profile_reference.sh`, `capture_profile.sh`,
+`analyze_captures.sh`, `build_optimized_candidate.sh`, `confirm_candidates.sh`),
+the bench harness, and the resulting `policies/` and `layouts/` — belongs to
+each firmware. The procedure below is rtl8196e-gateway's, where those scripts
+live in `3-Main-SoC-Realtek-RTL8196E/32-Kernel/scripts/imem/`.
+
 The procedure starts from an empty 16 KiB I-MEM window. It does not inherit a
 previous release's function list. The previous production policy is rebuilt on
 the new kernel only as the independent confirmation baseline.
