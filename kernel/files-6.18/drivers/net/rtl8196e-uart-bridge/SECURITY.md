@@ -7,10 +7,11 @@ acceptable; on any segment shared with untrusted peers it is not. This
 note describes the recommended hardening path: keep the bridge bound to
 loopback on the gateway and reach it from the host through an SSH tunnel.
 
-All instructions assume the current release tree: gateway running the
-custom firmware with Dropbear 2026.94 and the `rtl8196e-uart-bridge`
-kernel driver; host running a modern OpenSSH (≥ 9.x) and Docker for
-Z2M / HA.
+All instructions assume a gateway running the rtl8196e-gateway firmware
+(SSH server: Dropbear, init scripts under `/userdata/etc/init.d/`) with the
+`rtl8196e-uart-bridge` kernel driver; host running a modern OpenSSH (≥ 9.x)
+and Docker for Z2M / HA. On another firmware, adapt the paths and the SSH
+server options; the tunnel itself is the same.
 
 ---
 

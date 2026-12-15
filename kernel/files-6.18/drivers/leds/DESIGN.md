@@ -4,7 +4,6 @@
 |---|---|
 | **Last updated** | 2026-07-29 |
 | **Driver version** | 1.2 (`leds-gpio-pwm.c`) |
-| **Active release** | v4.8.2 (kernels `6.18.66` and `7.3.7`, `-rtl8196e-v4.8.2`) |
 
 This is the design companion to [`AUDIT.md`](AUDIT.md) (code-level audit of
 `leds-gpio-pwm.c`). It covers the hardware story both drivers share: the
