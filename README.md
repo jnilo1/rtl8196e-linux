@@ -4,7 +4,7 @@ Linux platform support for the Realtek RTL8196E SoC (Lexra RLX4181 core, 400 MHz
 
 The port was developed in [rtl8196e-gateway](https://github.com/jnilo1/rtl8196e-gateway) and imported from its public release v4.8.2 (commit `b02ce075de5a676a912035a248c7df552f08e784`). This repository holds what any RTL8196E firmware needs; each firmware keeps its own kernel configuration, I-MEM policies, images and test benches.
 
-**Status:** local experiment, not published. Linux 6.18 only for now.
+**Status:** local experiment, not published. Two kernel lines: Linux 6.18 (long-term) and 7.3.
 
 ## Layout
 
@@ -77,7 +77,7 @@ versions change, update `sources.sha512` and the patch directories with them.
 ```bash
 toolchain/build_toolchain.sh          # installs x-tools/mips-lexra-linux-musl (crosstool-NG 1.29.0 on PATH)
 kernel/build_kernel.sh                # default line, board lidl, reference config
-KERNEL=6.18 BOARD=sengled-e39-g8c kernel/build_kernel.sh
+KERNEL=7.3 BOARD=sengled-e39-g8c kernel/build_kernel.sh
 kernel/lint_patches.sh                # check the patch set against a pristine tree
 kernel/scripts/check_fragment.sh <patched tree> --build   # configs/rtl8196e.config is enough
 ```
