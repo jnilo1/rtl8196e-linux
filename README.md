@@ -9,7 +9,8 @@ The port was developed in [rtl8196e-gateway](https://github.com/jnilo1/rtl8196e-
 ## Layout
 
 ```
-toolchain/                 crosstool-NG recipe + GCC / binutils / musl patches for Lexra
+toolchain/                 Lexra toolchain recipe: crosstool-NG pin and config,
+                           source digests, Alpine + Lexra patches, build scripts
 kernel/
   lines.tsv                supported kernel lines (line, exact version, kernel.org dir)
   build_kernel.sh          fetch, patch, overlay, configure, build, package
@@ -19,17 +20,72 @@ kernel/
   configs/                 reference configuration per line
   imem/                    I-MEM placement tools (policies belong to each firmware)
   scripts/                 maintenance tools (extract_patches.sh)
-docs/                      porting notes (POST-MORTEM-6.18.md)
+docs/                      PORTING.md: what carries over to a new kernel line, how to debug a port
 ```
+
+## Toolchain
+
+The RLX4181 is not a stock MIPS core: it lacks the unaligned load/store
+instructions (`lwl`/`lwr`/`swl`/`swr`) and has Lexra-specific ones. The kernel
+and everything that runs on the SoC are built with `mips-lexra-linux-musl`, a
+GCC / binutils / musl toolchain patched for Lexra. A stock `mips-linux-gnu-gcc`
+emits instructions this core does not have.
+
+Where each part comes from:
+
+| Part | Source of truth | Role |
+|---|---|---|
+| Versions of binutils, GCC, musl | Alpine Linux edge (`aports` `main/<package>/APKBUILD`) | binutils 2.45.1, GCC 15.2.0, musl 1.2.6 |
+| Source archives | The upstream release archives, the ones Alpine itself builds from; their SHA-512 are Alpine's (`sources.sha512`) | Checked before anything is built |
+| Downstream patches | Alpine's patches for each package, filtered for MIPS / musl (`patches/<pkg>/<ver>/0NN-alpine-*`) | Applied first |
+| Lexra support | This repository (`600-Lexra.patch`, `970-Lexra.patch`, `900-Lexra.patch`) | Applied last, on top of the Alpine-patched sources |
+| Kernel headers | kernel.org, Linux 6.16 (digest from kernel.org's `sha256sums.asc`) | Userspace ABI headers only; independent of the kernel lines built here |
+
+crosstool-NG is only the orchestrator: it downloads the archives, applies the
+patches, builds the cross toolchain in the right order (binutils, a first GCC,
+musl, the final GCC) and installs it as `x-tools/mips-lexra-linux-musl/`. Its
+own bundled patches are not used (`CT_PATCH_ORDER="local"`), and its release is
+pinned (`crosstool-ng.version`, tarball checked against `crosstool-ng.sha256`).
+The versions in `crosstool-ng.config` are set by hand to Alpine's, which are
+not always in crosstool-NG's own tables.
+
+`toolchain/build_toolchain.sh` builds in two passes. The first only downloads;
+`verify_sources.sh` then checks the archives crosstool-NG has no digest for
+against `sources.sha512`, and fails on any archive nobody can verify. The second
+pass builds with downloads forbidden, from the checked archives only, and with
+the recipe's patches read in place (never copied to `~/.crosstool-ng`).
+
+The installed toolchain records the fingerprint of the recipe it was built from
+(`recipe_fingerprint.sh`: crosstool-NG pin, config, source digests, patches) in
+`x-tools/mips-lexra-linux-musl/.recipe-fingerprint`. `kernel/build_kernel.sh`
+compares it with this tree's recipe through `toolchain/lexra_toolchain.sh`:
+a toolchain built from another recipe — a patch changed with the same GCC
+version, for instance — is refused, and one built before fingerprinting gets a
+warning (an error with `LEXRA_TOOLCHAIN_STRICT=1`). `build_toolchain.sh` reuses
+a matching toolchain, and rebuilds a different one only with `LEXRA_REBUILD=1`,
+moving the old prefix aside.
+
+Do not run `ct-ng menuconfig` or `olddefconfig` on `crosstool-ng.config`: the
+"local patches only" choice depends on `CT_EXPERIMENTAL`, which is off, so
+crosstool-NG silently switches back to its bundled patches (no Lexra support)
+and resets the versions to the ones it knows. Edit the file by hand; when the
+versions change, update `sources.sha512` and the patch directories with them.
+`toolchain/TOOLCHAIN_UPDATE.md` describes how a rebase on Alpine is done.
 
 ## Building
 
 ```bash
-toolchain/build_toolchain.sh          # installs x-tools/mips-lexra-linux-musl
+toolchain/build_toolchain.sh          # installs x-tools/mips-lexra-linux-musl (crosstool-NG 1.29.0 on PATH)
 kernel/build_kernel.sh                # default line, board lidl, reference config
 KERNEL=6.18 BOARD=sengled-e39-g8c kernel/build_kernel.sh
 kernel/lint_patches.sh                # check the patch set against a pristine tree
+kernel/scripts/check_fragment.sh <patched tree> --build   # configs/rtl8196e.config is enough
 ```
+
+A firmware builds from its own kernel configuration. `kernel/configs/rtl8196e.config`
+is the minimum it must contain to target this SoC (`CONFIG_REALTEK`,
+`CONFIG_SOC_RTL8196E`, `CONFIG_CPU_RLX4181`, `CONFIG_CPU_BIG_ENDIAN`); merge it
+over any base with `scripts/kconfig/merge_config.sh`, then `olddefconfig`.
 
 Without `CVIMG`, the build stops at `vmlinuz.bin`. A firmware passes its own settings through the environment; `kernel/build_kernel.sh --help` lists them: `KCONFIG_FILE`, `IMEM_POLICY_DIR`, `TEXT_LAYOUT_ROOT`, `TOOLCHAIN_DIR`, `CVIMG`, `LOCALVERSION_BASE`, `BUILD_ROOT`, `IMAGE_OUT`.
 

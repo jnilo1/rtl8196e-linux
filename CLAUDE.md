@@ -2,7 +2,7 @@
 
 Linux platform support for the Realtek RTL8196E (Lexra RLX4181): toolchain recipe and kernel port, shared by several firmwares. The first consumer is rtl8196e-gateway, which builds its kernel from this repository through `PLATFORM_SRC` and its own configuration, I-MEM policies and cvimg.
 
-`CLAUDE.md` and `AGENTS.md` hold the same content: edit both together.
+`AGENTS.md` is a symbolic link to `CLAUDE.md` (for agents that read the tool-neutral name): edit `CLAUDE.md` only.
 
 ## Language
 
@@ -20,10 +20,80 @@ Everything in this repository is written in **English**: code, comments, documen
 - Stays in each firmware: full kernel configuration, I-MEM policies and text layouts, images, flash scripts, benches.
 - Kernel lines are listed in `kernel/lines.tsv`. Keep scripts line-agnostic: a new line is a new row plus its `patches-<line>/`, `files-<line>/` and reference config, never a new code path.
 
+## Target hardware
+
+- **SoC**: Realtek RTL8196E — Lexra **RLX4181** core, MIPS-I-like, single-core, **400 MHz CPU, 200 MHz LX bus** (the bus clock feeds the UART and the timer: all baud-rate and timer math uses 200 MHz), no FPU, non-coherent write-back L1, 16 KB on-chip I-MEM.
+- Boards supported by the devicetrees: Lidl Silvercrest gateway (`lidl`, `rtl8196e.dtb`) and Sengled Smart Hub G4 (`sengled-e39-g8c`). A board is a dts in `files-<line>/arch/mips/boot/dts/realtek/` plus a choice entry in `arch/mips/realtek/Kconfig` and a `dtb-` line in that directory's Makefile.
+
+### Lexra quirks that shape the port
+
+- No hardware integer division: use the `div_u64()` family.
+- No `lwl`/`lwr`/`swl`/`swr` (unaligned load/store): custom atomics and helpers under `arch/mips/realtek/`. This is also why the toolchain is patched.
+- No CP0 `Count` register: the clocksource is the RTL819x hardware timer (`timer-rtl819x.c`, 40 ns resolution).
+- Non-coherent write-back L1: every DMA path flushes and invalidates by hand. This is the biggest source of Ethernet corruption on this platform; `rtl8196e-eth` is the reference for any new DMA code.
+- Never substitute a stock `mips-linux-gnu-gcc`: it emits instructions the core does not have.
+
+`docs/PORTING.md` is the checklist for a new kernel line: what the patch set relies on in mainline, the API drift to expect, and how to debug a port that does not boot or does not probe.
+
+## Custom drivers
+
+From-scratch rewrites on modern kernel APIs (devicetree, platform drivers, regmap/syscon), in `kernel/files-<line>/drivers/`:
+
+| Subsystem | Path |
+|---|---|
+| Ethernet (NAPI, DMA, phylib) | `net/ethernet/rtl8196e-eth/` |
+| UART↔TCP bridge | `net/rtl8196e-uart-bridge/` |
+| UART (8250-compatible) | `tty/serial/8250/8250_rtl819x.c` |
+| SPI controller | `spi/spi-rtl819x.c` |
+| GPIO bank | `gpio/gpio-rtl819x.c` |
+| LEDs (PWM brightness modes) | `leds/leds-gpio-pwm.c` |
+| Hardware timer / clocksource | `clocksource/timer-rtl819x.c` |
+| IRQ controller | `irqchip/irq-rtl819x.c` |
+| Watchdog | `watchdog/rtl819x_wdt.c` |
+
+There is no pinctrl driver: pin muxing is done ad hoc by the consumers — `8250_rtl819x` (`PIN_MUX_SEL` bits 1/3/6 via syscon), `gpio-rtl819x` (pads B2–B6 via `PIN_MUX_SEL_2`), `rtl8196e-eth` (`PIN_MUX_SEL` bits [4:3]) and the uart-bridge pulse paths.
+
+Each driver directory carries its `DESIGN.md` and `AUDIT.md` (plus `SPECIFICATIONS.md`, `PERFORMANCE.md`, `README.md`, `SECURITY.md` or `VALIDATION.md` where they exist). Read `DESIGN.md`, `SPECIFICATIONS.md` and `AUDIT.md` before changing a driver, and update them with the change. For an independent audit, invert the order: read the source, record the findings, only then open `AUDIT.md`.
+
+A driver's version string, its banner and its documentation move together. A driver at release candidate `rcN` goes to exactly `rcN + 1`; do not open a second numbering scheme.
+
+The legacy Realtek SDK (V3.4.7.3) is the behavioural-parity reference for the Ethernet switch (`drivers/net/rtl819x/rtl_nic.c`, `rtl865xc_swNic.c`). Do not download it from SourceForge: ask the maintainer for the local copy.
+
+### Driver safety
+
+- Shared MMIO (SPI, watchdog, GPIO, UART, Ethernet, pin mux): use regmap or the subsystem API, and preserve unrelated bits with a masked read-modify-write.
+- DMA: audit the cache flush/invalidate paths and the descriptor ownership transitions explicitly, every time.
+- UART bridge: one client holds the TCP port at a time. Any change to the accept path is tested three ways: one accepted connection, a second one that replaces the first (the old client is dropped), and a clean accept after a client closes.
+
 ## Hot paths
 
 `rtl8196e_ring_rx_poll`, `rtl8196e_start_xmit`, the Ethernet ISR and the UART paths run from I-MEM on the gateway, whose policies have little slack. An optional feature must cost nothing to a configuration that does not enable it: gate it at compile time (Kconfig + `IS_ENABLED()`), and check with the feature off that those functions disassemble to the same instructions (`objdump -d` without `-r`, addresses stripped; byte compares of MIPS o32 objects are meaningless because REL relocations keep their addend in the instruction).
 
 ## Build trees
 
-Never edit `kernel/linux-<line>-rtl8196e/`: it is regenerated from the tarball, `patches-<line>/` and `files-<line>/`. All changes go to `patches-<line>/` or `files-<line>/`.
+Never edit `kernel/linux-<line>-rtl8196e/`: it is regenerated from the tarball, `patches-<line>/` and `files-<line>/`, and the next sync or `clean` overwrites an edit without a word. All changes go to `patches-<line>/` or `files-<line>/`. `build_kernel.sh` rsyncs the overlay on every run, keeping mtimes, so an incremental build recompiles only what changed; `clean` (re-extract, re-patch, re-overlay) is slow and is for a toolchain change or a suspected corrupt tree, not a substitute for diagnosing an incremental-build problem.
+
+When several kernel lines exist, keep their overlays byte-identical wherever no kernel API difference forces them apart, and prove it with `cmp` after syncing a change across lines. A change is complete only when it builds on every line and board it touches; the default line and board are not a proxy for the others.
+
+## Checks before proposing a change
+
+```bash
+git diff --check                    # whitespace damage, conflict markers
+bash -n <edited script>.sh          # syntax of any edited shell script
+kernel/lint_patches.sh              # the patch set still applies to a pristine tree
+```
+
+For kernel C, run `scripts/checkpatch.pl` on the patch, not on the whole file, and report new warnings separately from inherited ones. After a build, check the driver banners in the image (`strings vmlinux | grep rtl8196e`): a stale banner means the image is not the one just built.
+
+Comparing two builds: set `KBUILD_BUILD_TIMESTAMP`, `KBUILD_BUILD_USER`, `KBUILD_BUILD_HOST` and `KBUILD_BUILD_VERSION`, and build from the same absolute path, otherwise the vmlinux and vDSO build-ids differ. Between toolchains the kernel banner (it names the compiler) shifts the data that follows it, so compare the disassembly instruction by instruction rather than image bytes.
+
+Hardware validation (flash, boot, benches) happens in a consuming firmware; the gateway's procedures live in its own repository.
+
+## Toolchain
+
+`toolchain/` is the recipe; README.md explains it. The rules that are easy to break:
+
+- Alpine Linux edge is the source of truth for the versions of binutils, GCC and musl and for their downstream patches; the Lexra patch of each component is applied last. Upstream release archives, checked against Alpine's SHA-512 (`sources.sha512`).
+- crosstool-NG is only the orchestrator, pinned in `crosstool-ng.version` (tarball digest in `crosstool-ng.sha256`). Never run `ct-ng menuconfig` / `olddefconfig` on `crosstool-ng.config`: it silently drops the local patches and resets the versions. Edit it by hand.
+- Changing a version means changing, together: `crosstool-ng.config`, `sources.sha512` and `patches/<package>/<version>/`. Any recipe change changes the fingerprint, so every existing toolchain built from the old recipe is refused until rebuilt (`LEXRA_REBUILD=1`).
+- Show that a toolchain change does not alter generated code by building the same kernel with both and comparing the disassembly.
