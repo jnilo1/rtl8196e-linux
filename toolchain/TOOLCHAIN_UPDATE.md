@@ -260,6 +260,40 @@ The default approach is:
 
 ---
 
+## Recipe files that move together
+
+The recipe is everything in `toolchain/` that `recipe_fingerprint.sh`
+hashes. A version change touches all of it in one commit:
+
+| File | What to change |
+|---|---|
+| `crosstool-ng.config` | `CT_BINUTILS_VERSION`, `CT_GCC_VERSION`, `CT_MUSL_VERSION` (and `CT_LINUX_VERSION` for the headers), **by hand** |
+| `sources.sha512` | the SHA-512 of each new archive, copied from the `sha512sums` of Alpine edge `main/<package>/APKBUILD` (kernel headers: from kernel.org's `sha256sums.asc`, then the SHA-512 of the archive that matches it) |
+| `patches/<package>/<version>/` | Alpine's patches renumbered `0NN-alpine-*`, then the regenerated Lexra patch last (`600-` binutils, `900-` musl, `970-` gcc) |
+| `crosstool-ng.version`, `crosstool-ng.sha256` | only when moving to another crosstool-NG release (digest of the release tarball, cross-checked against the GitHub release asset and the upstream `.sha512`) |
+
+Never let crosstool-NG rewrite `crosstool-ng.config` (`ct-ng menuconfig`,
+`oldconfig`, `olddefconfig`). The "local patches only" choice
+(`CT_PATCH_LOCAL`) depends on `CT_EXPERIMENTAL`, which is off, so crosstool-NG
+silently returns to its bundled patches — no Lexra support — and resets every
+version to the nearest one in its own tables. `ct-ng build` reads the file as
+it is, which is what the recipe relies on.
+
+`build_toolchain.sh` downloads first, runs `verify_sources.sh` (every archive
+crosstool-NG reports as "digest missing" must be listed in `sources.sha512`,
+and match it), then builds with downloads forbidden. A new version without its
+digest therefore stops the build instead of being used unchecked.
+
+Any recipe change changes the fingerprint written into the installed prefix,
+so every build script refuses the existing toolchain until it is rebuilt with
+`LEXRA_REBUILD=1 build_toolchain.sh` (the old prefix is moved aside, not
+deleted). Before adopting a rebuilt toolchain, build the same kernel with the
+old and the new one and compare the disassembly instruction by instruction;
+the kernel banner names the compiler, so image bytes and data addresses differ
+even when the generated code does not.
+
+---
+
 ## Patch handling policy
 
 For every patch, classify it as one of:
@@ -334,6 +368,7 @@ At the end, provide a structured report with:
 The migration is successful only if all of the following are true:
 
 - the toolchain still builds through `crosstool-NG`
+- every source archive is verified before use (crosstool-NG's own digests, or `sources.sha512`)
 - the result still lands in `x-tools`
 - Alpine-derived versions/patches are used for `binutils`, `gcc`, and `musl`
 - Lexra support is preserved

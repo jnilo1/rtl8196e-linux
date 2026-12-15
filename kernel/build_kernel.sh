@@ -203,6 +203,7 @@ if ! command -v ${CROSS_COMPILE}gcc >/dev/null 2>&1; then
     echo "  Build it: ${PLATFORM_ROOT}/toolchain/build_toolchain.sh, or set TOOLCHAIN_DIR"
     exit 1
 fi
+. "${PLATFORM_ROOT}/toolchain/lexra_toolchain.sh"; lexra_toolchain_check || exit 1
 echo "Toolchain: $(${CROSS_COMPILE}gcc --version | head -1)"
 
 if [ ! -d "$PATCHES_DIR" ]; then

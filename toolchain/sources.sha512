@@ -1,0 +1,15 @@
+# SHA-512 of the source archives crosstool-NG has no digest for (our versions
+# are not in its package tables). build_toolchain.sh downloads every archive
+# first, checks these, then builds offline from the checked copies only; an
+# archive that neither crosstool-NG nor this file can verify stops the build.
+#
+# binutils, gcc, musl: the sha512sums of Alpine edge main/<package>/APKBUILD,
+# the base this toolchain follows (TOOLCHAIN_UPDATE.md).
+# linux (kernel headers only): Alpine's linux-headers tracks another version;
+# this is the archive whose SHA-256 kernel.org publishes in v6.x/sha256sums.asc.
+#
+# Update this file together with the versions in crosstool-ng.config.
+ea030419eba387579ab717be7e3223fc99e93b586860b06003c12489f93441640d4082736f76aa5e98233db4f46e232f536a45e471486de1f5b64e1b827c167e  binutils-2.45.1.tar.xz
+89047a2e07bd9da265b507b516ed3635adb17491c7f4f67cf090f0bd5b3fc7f2ee6e4cc4008beef7ca884b6b71dffe2bb652b21f01a702e17b468cca2d10b2de  gcc-15.2.0.tar.xz
+1adad96eddb3a2eb0cacb3e363b0046568925fcdd75cf8b0503f2139df1f693d64730779ca0ce8131b7624ab2d37f4247bb1d3393c523de6e30d2b1d7732555c  musl-1.2.6.tar.gz
+55a00f89ad6db6db2e26ff5dc5cfc96bbf6654e5bd5d17d2a3b944a47640367e54139716d230923187bebc6cb7756edc9511a620fb8abc6f32c50a658a734784  linux-6.16.tar.xz

@@ -20,6 +20,9 @@ if [ -z "$PROJECT_ROOT" ]; then
 fi
 
 TOOLCHAIN_PREFIX="${PROJECT_ROOT}/x-tools/mips-lexra-linux-musl"
+# Fingerprint of the recipe (config + patches), stored in the installed prefix
+# and checked by every Lexra build (toolchain/lexra_toolchain.sh).
+RECIPE_FP="$(sh "${SCRIPT_DIR}/recipe_fingerprint.sh")"
 
 echo "========================================="
 echo "  LEXRA MIPS TOOLCHAIN BUILD"
@@ -39,22 +42,49 @@ if ! command -v ct-ng >/dev/null 2>&1; then
     exit 1
 fi
 
-echo "crosstool-ng found: $(ct-ng version)"
-echo ""
-
-# Check if toolchain already exists
-if [ -d "$TOOLCHAIN_PREFIX" ]; then
-    echo "Toolchain already exists at: $TOOLCHAIN_PREFIX"
-    echo "Skipping build."
-    exit 0
+echo "crosstool-ng found: $(ct-ng version | head -1)"
+# The crosstool-NG release is part of the recipe (crosstool-ng.version).
+CT_NG_PIN="$(cat "${SCRIPT_DIR}/crosstool-ng.version")"
+if ! ct-ng version | head -1 | grep -qF "version ${CT_NG_PIN}"; then
+    echo "ERROR: this recipe needs crosstool-NG ${CT_NG_PIN} (crosstool-ng.version)" >&2
+    exit 1
 fi
-
-# Deploy Lexra patches to crosstool-ng patches directory
-echo "Deploying Lexra patches to ~/.crosstool-ng/..."
-mkdir -p ~/.crosstool-ng/
-cp -f -a "${SCRIPT_DIR}/patches" ~/.crosstool-ng/
-echo "Patches deployed"
 echo ""
+
+# An existing toolchain is reused only if it was built from this recipe. One
+# built from another recipe (patches changed with the same GCC version, for
+# instance) must be rebuilt; one built before fingerprinting is kept, with a
+# warning, unless LEXRA_REBUILD=1. LEXRA_REBUILD=1 moves the old prefix aside
+# (never deletes it) and rebuilds.
+if [ -d "$TOOLCHAIN_PREFIX" ]; then
+    HAVE_FP="$(cat "$TOOLCHAIN_PREFIX/.recipe-fingerprint" 2>/dev/null || true)"
+    if [ "$HAVE_FP" = "$RECIPE_FP" ]; then
+        echo "Toolchain already exists at: $TOOLCHAIN_PREFIX"
+        echo "It matches this recipe ($RECIPE_FP). Skipping build."
+        exit 0
+    fi
+    if [ -z "$HAVE_FP" ]; then
+        echo "WARNING: the toolchain at $TOOLCHAIN_PREFIX has no recipe fingerprint"
+        echo "  (built before fingerprinting): it cannot be matched with this recipe."
+    else
+        echo "The toolchain at $TOOLCHAIN_PREFIX was built from another recipe:"
+        echo "  installed: $HAVE_FP"
+        echo "  this tree: $RECIPE_FP"
+    fi
+    if [ "${LEXRA_REBUILD:-0}" != "1" ]; then
+        if [ -z "$HAVE_FP" ]; then
+            echo "Keeping it. Rerun with LEXRA_REBUILD=1 to rebuild a verified toolchain."
+            exit 0
+        fi
+        echo "ERROR: rerun with LEXRA_REBUILD=1 to move it aside and rebuild." >&2
+        exit 1
+    fi
+    OLD_PREFIX="${TOOLCHAIN_PREFIX}.old-$(date +%Y%m%d-%H%M%S)"
+    chmod -R u+w "$TOOLCHAIN_PREFIX"
+    mv "$TOOLCHAIN_PREFIX" "$OLD_PREFIX"
+    echo "LEXRA_REBUILD=1: previous toolchain moved to $OLD_PREFIX"
+    echo ""
+fi
 
 # Create temporary build directory (kept on failure for inspection)
 BUILD_DIR=$(mktemp -d)
@@ -70,9 +100,20 @@ echo "Generating configuration..."
 sed "s|CT_PREFIX_DIR=.*|CT_PREFIX_DIR=\"${TOOLCHAIN_PREFIX}\"|" \
     "${SCRIPT_DIR}/crosstool-ng.config" > .config
 
-# Disable tarball saving to avoid ~/src warning
-sed -i 's/CT_SAVE_TARBALLS=y/# CT_SAVE_TARBALLS is not set/' .config
-sed -i 's/CT_LOCAL_TARBALLS_DIR=.*/CT_LOCAL_TARBALLS_DIR=""/' .config
+# Apply exactly the recipe's patches: point crosstool-NG at them instead of
+# merging them into ~/.crosstool-ng/patches, where a stale file left by an
+# older recipe would be applied too.
+sed -i "s|^CT_LOCAL_PATCH_DIR=.*|CT_LOCAL_PATCH_DIR=\"${SCRIPT_DIR}/patches\"|" .config
+grep -qx "CT_LOCAL_PATCH_DIR=\"${SCRIPT_DIR}/patches\"" .config || {
+    echo "ERROR: could not point CT_LOCAL_PATCH_DIR at the recipe patches" >&2; exit 1; }
+
+# Downloaded archives go to a private directory of this build, where they are
+# checked before anything is built from them (see below).
+SOURCES_DIR="${BUILD_DIR}/sources"
+mkdir -p "$SOURCES_DIR"
+sed -i "s|^CT_LOCAL_TARBALLS_DIR=.*|CT_LOCAL_TARBALLS_DIR=\"${SOURCES_DIR}\"|" .config
+grep -qx "CT_SAVE_TARBALLS=y" .config && grep -qx "# CT_TARBALLS_BUILDROOT_LAYOUT is not set" .config || {
+    echo "ERROR: crosstool-ng.config must save tarballs to a flat directory" >&2; exit 1; }
 
 echo "Configuration loaded"
 echo ""
@@ -85,13 +126,43 @@ ct-ng show-config 2>/dev/null | grep -E "(Target|Vendor|OS|Kernel|C library|GCC|
 echo "========================================="
 echo ""
 
-# Build toolchain
+# Pass 1: download every source archive, nothing else (retried: mirrors are
+# the flaky part). crosstool-NG checks the archives it has digests for.
+set_opt() {   # set_opt <CT_SYMBOL> y|n
+    sed -i -e "/^$1=/d" -e "/^# $1 is not set\$/d" .config
+    if [ "$2" = "y" ]; then echo "$1=y" >> .config; else echo "# $1 is not set" >> .config; fi
+}
+cp .config config.base
+set_opt CT_ONLY_DOWNLOAD y
+echo "Downloading source archives..."
+for try in 1 2 3; do
+    ct-ng build && break
+    [ "$try" -lt 3 ] || { echo "ERROR: download failed 3 times" >&2; exit 1; }
+    echo "Download attempt $try failed, retrying..."
+done
+cp build.log download.log
+
+# Check the archives crosstool-NG cannot verify against the recipe's digests
+# (sources.sha512: Alpine's for binutils / gcc / musl, kernel.org's for the
+# kernel headers). An archive nobody can verify stops the build.
 echo ""
-echo "Building toolchain..."
-echo "This will take approximately 30 minutes..."
+echo "Verifying source archives (sources.sha512)..."
+"${SCRIPT_DIR}/verify_sources.sh" "$SOURCES_DIR" download.log
 echo ""
 
+# Pass 2: build offline, from the checked archives only.
+rm -rf .build
+cp config.base .config
+set_opt CT_FORBID_DOWNLOAD y
+echo "Building toolchain (downloads forbidden)..."
+echo ""
 ct-ng build
+
+# Record which recipe this toolchain was built from (the prefix is read-only
+# after ct-ng: CT_PREFIX_DIR_RO).
+chmod u+w "$TOOLCHAIN_PREFIX"
+printf '%s\n' "$RECIPE_FP" > "$TOOLCHAIN_PREFIX/.recipe-fingerprint"
+chmod u-w "$TOOLCHAIN_PREFIX"
 
 echo ""
 echo "========================================="
@@ -99,6 +170,7 @@ echo "  BUILD COMPLETE!"
 echo "========================================="
 echo ""
 echo "Toolchain installed to: $TOOLCHAIN_PREFIX"
+echo "Recipe fingerprint:     $RECIPE_FP"
 echo ""
 echo "Add to your ~/.bashrc:"
 echo "  export PATH=\"$TOOLCHAIN_PREFIX/bin:\$PATH\""
