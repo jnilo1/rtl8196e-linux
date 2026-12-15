@@ -35,7 +35,7 @@ Everything in this repository is written in **English**: code, comments, documen
 - Non-coherent write-back L1: every DMA path flushes and invalidates by hand. This is the biggest source of Ethernet corruption on this platform; `rtl8196e-eth` is the reference for any new DMA code.
 - Never substitute a stock `mips-linux-gnu-gcc`: it emits instructions the core does not have.
 
-`docs/PORTING.md` is the checklist for a new kernel line (`docs/POST-MORTEM-6.18.md` is the full account of the 5.10 → 6.18 port it was distilled from): what the patch set relies on in mainline, the API drift to expect, and how to debug a port that does not boot or does not probe.
+`docs/PORTING.md` is the checklist for a new kernel line: what the patch set relies on in mainline, the API drift to expect, and how to debug a port that does not boot or does not probe.
 
 ## Custom drivers
 

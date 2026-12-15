@@ -1,9 +1,8 @@
 # Porting the RTL8196E support to a new kernel line
 
 What carries over from one kernel line to the next, what breaks, and how to debug a
-port that does not boot. Distilled from the 5.10 → 6.18 port (April 2026), whose full
-account is [`POST-MORTEM-6.18.md`](POST-MORTEM-6.18.md); the UART-specific findings of
-that port live with the driver, in
+port that does not boot. Distilled from the 5.10 → 6.18 port (April 2026); the
+UART-specific findings of that port live with the driver, in
 `kernel/files-6.18/drivers/tty/serial/8250/DESIGN.md`.
 
 ## How the port is split
