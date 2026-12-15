@@ -312,6 +312,13 @@ For patches that fail to apply, document:
 
 Never keep patches whose purpose you cannot explain.
 
+Every patch must apply to its tree, at its place in the stack, with **no offset and no
+fuzz** before it enters the recipe. Downstream patches taken from Alpine often do not:
+they are written against Alpine's own stack. Regenerate such a patch against the exact
+tree it applies to (the archive plus the patches before it), keep its header (author,
+description), and check that the tree the whole stack produces is byte-identical to the
+one the original patches give.
+
 ---
 
 ## Required outputs
