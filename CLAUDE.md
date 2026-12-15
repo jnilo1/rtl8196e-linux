@@ -1,6 +1,6 @@
 # rtl8196e-linux — agent instructions
 
-Linux platform support for the Realtek RTL8196E (Lexra RLX4181): toolchain recipe and kernel port, shared by several firmwares. The first consumer is rtl8196e-gateway, which builds its kernel from this repository through `PLATFORM_SRC` and its own configuration, I-MEM policies and cvimg.
+Linux platform support for the Realtek RTL8196E (Lexra RLX4181): toolchain recipe and kernel port, shared by several firmwares. The first consumer is rtl8196e-gateway, which pins a commit of this repository (`platform.pin`) and builds its kernel from it with its own configuration, I-MEM policies and cvimg.
 
 `AGENTS.md` is a symbolic link to `CLAUDE.md` (for agents that read the tool-neutral name): edit `CLAUDE.md` only.
 
@@ -13,6 +13,7 @@ Everything in this repository is written in **English**: code, comments, documen
 - Conventional Commits (`feat(eth): …`, `fix(irqchip): …`, `docs: …`, `chore: …`).
 - No `Co-Authored-By` trailer.
 - Commit only when asked.
+- Versions are tagged by the maintainer, following README.md "Versioning" (semantic, on the consumer interface).
 
 ## Scope
 

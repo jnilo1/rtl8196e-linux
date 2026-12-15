@@ -4,7 +4,7 @@ Linux platform support for the Realtek RTL8196E SoC (Lexra RLX4181 core, 400 MHz
 
 The port was developed in [rtl8196e-gateway](https://github.com/jnilo1/rtl8196e-gateway) and imported from its public release v4.8.2 (commit `b02ce075de5a676a912035a248c7df552f08e784`). This repository holds what any RTL8196E firmware needs; each firmware keeps its own kernel configuration, I-MEM policies, images and test benches.
 
-**Status:** local experiment, not published. Two kernel lines: Linux 6.18 (long-term) and 7.3.
+Two kernel lines: Linux 6.18 (long-term) and 7.3. Consumers: [rtl8196e-gateway](https://github.com/jnilo1/rtl8196e-gateway).
 
 ## Layout
 
@@ -94,6 +94,27 @@ Without `CVIMG`, the build stops at `vmlinuz.bin`. A firmware passes its own set
 
 Add `kernel/patches-<line>/`, `kernel/files-<line>/` and `kernel/configs/reference-<line>.config`, then one row in `kernel/lines.tsv`. Both scripts read that table and nothing else.
 
+## Versioning
+
+Releases are tagged `vMAJOR.MINOR.PATCH`, independently of the firmwares that use the
+platform. The version describes what a consumer relies on: the environment interface
+of `kernel/build_kernel.sh`, the format of `kernel/lines.tsv`, the symbols of
+`kernel/configs/rtl8196e.config`, the devicetree bindings and compatibles, and the set
+of kernel lines.
+
+- **MAJOR**: a change a consumer must adapt to — a variable renamed or removed, a
+  binding changed incompatibly, a kernel line retired.
+- **MINOR**: something added or moved forward — a kernel line, a board, a driver or
+  driver feature, a new point release of a kernel line, a toolchain update.
+- **PATCH**: a fix that changes no interface.
+
+A firmware pins an exact commit (rtl8196e-gateway: `platform.pin`) and names the tag it
+corresponds to. v1.0.0 is the port of rtl8196e-gateway v4.8.2 with the 6.18.66 and
+7.3.7 lines.
+
 ## Licensing
 
-Kernel sources carry their own SPDX headers (GPL-2.0). Toolchain patches follow the licenses of the projects they patch. A top-level license statement is still to be decided.
+The repository as a whole is distributed under the GNU General Public License version 2
+only (`LICENSE`), the license of the kernel it extends. Files with an SPDX header keep
+the license it names. The toolchain patches follow the licenses of the projects they
+patch (binutils, GCC, musl).
