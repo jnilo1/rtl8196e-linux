@@ -28,7 +28,7 @@
 #include "rtl8196e_regs.h"
 
 #define RTL8196E_DRV_NAME "rtl8196e-eth"
-#define RTL8196E_DRV_VERSION "2.24"
+#define RTL8196E_DRV_VERSION "2.25"
 
 #define RTL8196E_TX_DESC      128
 #define RTL8196E_RX_DESC      128
@@ -434,7 +434,7 @@ static int rtl8196e_link_port(struct rtl8196e_priv *priv)
 {
 	int port;
 
-	for (port = 0; port < 5; port++)
+	for (port = 0; port < RTL8196E_NUM_PHY_PORTS; port++)
 		if ((priv->portmask & BIT(port)) && rtl8196e_hw_link_up(&priv->hw, port))
 			return port;
 	return -1;
@@ -451,7 +451,7 @@ static int rtl8196e_phyif_lost_port(struct rtl8196e_priv *priv)
 {
 	int port;
 
-	for (port = 0; port < 5; port++)
+	for (port = 0; port < RTL8196E_NUM_PHY_PORTS; port++)
 		if ((priv->portmask & BIT(port)) &&
 		    !(rtl8196e_readl(PCRP0 + (port << 2)) & EnablePHYIf))
 			return port;
@@ -652,7 +652,7 @@ static int rtl8196e_hw_reprogram(struct rtl8196e_priv *priv)
 				   rtl8196e_ring_rx_pkthdr_base(priv->ring),
 				   rtl8196e_ring_rx_mbuf_base(priv->ring));
 	rtl8196e_hw_set_tx_ring(&priv->hw, rtl8196e_ring_tx_desc_base(priv->ring));
-	for (port = 0; port < 5; port++) {
+	for (port = 0; port < RTL8196E_NUM_PHY_PORTS; port++) {
 		int phy = port == priv->phy_port ? priv->phy_id : port;
 
 		if (!(priv->portmask & BIT(port)))

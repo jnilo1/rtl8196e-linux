@@ -9,7 +9,7 @@
 | **Audited code** | driver 2.24 |
 | **Last audit pass** | 2026-07-30 — A4, LED functional validation/fix |
 | **Last fully audited baseline** | v2.23 |
-| **Post-baseline changes** | v2.24: board-aware true LAN LED off (ETHDRV-016); no datapath change |
+| **Post-baseline changes** | v2.24: board-aware true LAN LED off (ETHDRV-016); v2.25: every member port brought up (PHY init, carrier, PHY-interface watchdog), reviewed at merge (R1); no datapath change |
 | **Validation state** | A2 hardening bench/field evidence plus A3 static revalidation; A4 true-off mechanism visually validated on Lidl and compiled for both boards and both kernel lines; Sengled G4 not yet visually checked |
 | **Maintained kernels** | Linux 6.18 and 7.3, identical driver source |
 | **Current finding registry** | §4 |
@@ -25,6 +25,7 @@
 | A2 | 2026-07-17 | 2.18 → 2.23 | independent hardening audit (§2b) | build, target networking and recovery checks |
 | A3 | 2026-07-30 | 2.23 | no new defect; security/performance contracts revalidated (§2c) | static source review |
 | A4 | 2026-07-30 | 2.23 → 2.24 | ETHDRV-016: `off` was physically DIM; pad-mux/GPIO fix (§2d) | register readback + visual Lidl validation; four builds |
+| R1 | 2026-12-16 | 2.24 → 2.25 | contributed member-port support reviewed at merge: single-port paths reduce to the old ones, the watchdog only checks ports `hw_reprogram()` enabled; `rx_poll`/`start_xmit` instructions unchanged, the ISR loop runs only on a link change | build on both lines; paired TCP/UDP bench on a single-port Lidl board: no throughput change once the text placement after the driver is restored |
 
 Pass A1 replaced the earlier cumulative log (A0). All A0 finding IDs remain
 resolvable in §4 because the other driver documents and the GPIO audit

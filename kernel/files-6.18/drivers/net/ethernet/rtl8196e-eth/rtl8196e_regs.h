@@ -217,6 +217,7 @@ static inline u32 rtl8196e_readl(u32 reg)
 #define RTL8196E_NETIF_TABLE_SIZE 8
 #define RTL8196E_VLAN_TABLE_SIZE 16
 #define RTL8196E_CPU_PORT_MASK  0x20
+#define RTL8196E_NUM_PHY_PORTS  5	/* ports 0-4 have an embedded PHY */
 
 /* ASIC table access */
 #define TBL_ACCESS_BASE (SWCORE_BASE + 0x4d00)
