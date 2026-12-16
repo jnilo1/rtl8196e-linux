@@ -96,7 +96,21 @@ struct rtl8196e_ring {
 	u32 kicks_total;	/* sum of the three above */
 	/* Ring anomaly counters (exposed via ethtool -S). */
 	struct rtl8196e_ring_diag diag;
+#ifdef CONFIG_RTL8196E_ETH_MULTI_IFACE
+	/* RX netdev by source port (rtl8196e_ring_set_rx_dev) */
+	struct net_device *rx_dev[8];
+#endif
 };
+
+static __always_inline struct net_device *rtl8196e_rx_dev(struct rtl8196e_ring *ring,
+							  unsigned int port)
+{
+#ifdef CONFIG_RTL8196E_ETH_MULTI_IFACE
+	return ring->rx_dev[port];
+#else
+	return NULL;
+#endif
+}
 
 /* Address of the pkthdr living in pool slot @idx. */
 static __always_inline struct rtl_pktHdr *rtl8196e_ph(struct rtl8196e_ring *ring,
@@ -585,10 +599,22 @@ int rtl8196e_ring_tx_reclaim(struct rtl8196e_ring *ring,
 	return done_pkts;
 }
 
+#ifdef CONFIG_RTL8196E_ETH_MULTI_IFACE
+/* Deliver frames from the source ports in @ports to @dev. */
+void rtl8196e_ring_set_rx_dev(struct rtl8196e_ring *ring, u32 ports, struct net_device *dev)
+{
+	int port;
+
+	for (port = 0; port < ARRAY_SIZE(ring->rx_dev); port++)
+		if (ports & BIT(port))
+			ring->rx_dev[port] = dev;
+}
+#endif
+
 /* NAPI RX poll: process up to @budget received packets and hand them to the stack. */
 int rtl8196e_ring_rx_poll(struct rtl8196e_ring *ring, int budget,
 				 struct napi_struct *napi,
-				 struct net_device *dev, int *delivered_out,
+				 struct net_device *lan_dev, int *delivered_out,
 				 unsigned int *delivered_bytes_out)
 {
 	int processed = 0;
@@ -606,6 +632,7 @@ int rtl8196e_ring_rx_poll(struct rtl8196e_ring *ring, int budget,
 		struct sk_buff *skb, *new_skb;
 		unsigned int len;
 		unsigned int mbuf_index;
+		struct net_device *dev = lan_dev;
 
 		if (entry & RTL8196E_DESC_OWNED_BIT)
 			break;
@@ -676,6 +703,12 @@ int rtl8196e_ring_rx_poll(struct rtl8196e_ring *ring, int budget,
 			goto rearm_drop;
 		}
 
+		if (IS_ENABLED(CONFIG_RTL8196E_ETH_MULTI_IFACE)) {
+			/* On RX the low three bits of ph_portlist are the source port. */
+			dev = rtl8196e_rx_dev(ring, ph->ph_portlist & 0x7);
+			if (unlikely(!netif_running(dev)))
+				goto rearm_drop;
+		}
 		len = ph->ph_len;
 		/*
 		 * Bound RX length by the logical maximum (MTU + L2/VLAN headers,
