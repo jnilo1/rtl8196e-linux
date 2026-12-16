@@ -18,7 +18,6 @@
 #include <asm/cpu.h>
 #include <asm/cpu-features.h>
 #include <asm/cacheflush.h>
-#include <asm/mach-realtek/imem.h>
 
 /* Entry point called from arch/mips/mm/cache.c as a weak override */
 void lexra_cache_init(void);
@@ -103,7 +102,7 @@ void lexra_cache_init(void);
  * Flush D-cache range using CACHE instructions
  * For RLX4181 which has CONFIG_CPU_HAS_DCACHE_OP
  */
-static noinline __iram void rlx_flush_dcache_fast(unsigned long start, unsigned long end)
+static noinline void rlx_flush_dcache_fast(unsigned long start, unsigned long end)
 {
 	/*
 	 * Line-bounded: 128-byte unrolled op only for groups wholly inside the
@@ -125,7 +124,7 @@ static noinline __iram void rlx_flush_dcache_fast(unsigned long start, unsigned 
  * Flush D-cache range
  * Use CCTL for large ranges, CACHE instructions for small ranges
  */
-static noinline __iram void rlx_flush_dcache_range(unsigned long start, unsigned long end)
+static noinline void rlx_flush_dcache_range(unsigned long start, unsigned long end)
 {
 	if (unlikely(start >= end))	/* zero-length / underflow guard */
 		return;
@@ -232,13 +231,13 @@ static inline void rlx_wback_dcache_range(unsigned long start, unsigned long end
 	rlx_wback_dcache_fast(start, end);
 }
 
-static __iram void rlx_dma_cache_wback_inv(unsigned long start, unsigned long size)
+static void rlx_dma_cache_wback_inv(unsigned long start, unsigned long size)
 {
 	unsigned long end = start + size;
 	rlx_flush_dcache_range(start, end);
 }
 
-static __iram void rlx_dma_cache_inv(unsigned long start, unsigned long size)
+static void rlx_dma_cache_inv(unsigned long start, unsigned long size)
 {
 	unsigned long end = start + size;
 	rlx_flush_dcache_range(start, end);

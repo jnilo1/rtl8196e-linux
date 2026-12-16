@@ -9,7 +9,7 @@ UART-specific findings of that port live with the driver, in
 
 - **`kernel/patches-<line>/`** touch mainline files: the `CONFIG_REALTEK` /
   `CONFIG_CPU_RLX4181` Kconfig entries, CPU probing, TLB and page-table
-  selection, the zboot UART, I-MEM annotations on core hot paths.
+  selection, the zboot UART, the I-MEM window in the linker script.
 - **`kernel/files-<line>/`** add files mainline does not have: `arch/mips/realtek/`,
   the drivers, the devicetrees. They change only with kernel API drift.
 
@@ -35,8 +35,6 @@ Check that these still hold on the new line before rebasing anything:
   needs (`--lzma1=lc=1,lp=2,pb=2,dict=8MiB`).
 - `CONFIG_CPU_TX39XX` left mainline, so `#if R3000 || TX39XX` became `#if R3000`;
   the patches extend those sites to `|| defined(CONFIG_CPU_RLX4181)`.
-- `net-core-gro.c`: since `napi_gro_receive()` became an inline wrapper, the I-MEM
-  annotation (`__iram_hotpath`) sits on `gro_receive_skb()`.
 - `arch-mips-boot-compressed-uart-16550.c`: a `CONFIG_REALTEK` case for the zboot
   UART. Dead code unless `DEBUG_ZBOOT` is set; kept so that early-boot output is a
   config change away.

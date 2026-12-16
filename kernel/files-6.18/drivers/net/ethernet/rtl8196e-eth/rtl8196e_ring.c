@@ -19,7 +19,6 @@
 #include <linux/moduleparam.h>
 #include <net/ip.h>
 #include <asm/io.h>
-#include <asm/mach-realtek/imem.h>
 #include "rtl8196e_ring.h"
 #include "rtl8196e_regs.h"
 
@@ -424,7 +423,7 @@ void *rtl8196e_ring_rx_mbuf_base(struct rtl8196e_ring *ring)
 }
 
 /* Fill the next TX descriptor with @skb's data and hand ownership to the hardware. */
-__iram int rtl8196e_ring_tx_submit(struct rtl8196e_ring *ring, void *skb,
+int rtl8196e_ring_tx_submit(struct rtl8196e_ring *ring, void *skb,
 				   void *data, unsigned int len,
 				   u16 vid, u16 portlist,
 				   bool *was_empty)
@@ -514,7 +513,7 @@ __iram int rtl8196e_ring_tx_submit(struct rtl8196e_ring *ring, void *skb,
  * slots are released by the cursor advance either way, so deferring the
  * skb free never delays ring availability.
  */
-__iram int rtl8196e_ring_tx_reclaim(struct rtl8196e_ring *ring,
+int rtl8196e_ring_tx_reclaim(struct rtl8196e_ring *ring,
 				    unsigned int *pkts,
 				    unsigned int *bytes,
 				    int napi_budget,
@@ -587,7 +586,7 @@ __iram int rtl8196e_ring_tx_reclaim(struct rtl8196e_ring *ring,
 }
 
 /* NAPI RX poll: process up to @budget received packets and hand them to the stack. */
-__iram int rtl8196e_ring_rx_poll(struct rtl8196e_ring *ring, int budget,
+int rtl8196e_ring_rx_poll(struct rtl8196e_ring *ring, int budget,
 				 struct napi_struct *napi,
 				 struct net_device *dev, int *delivered_out,
 				 unsigned int *delivered_bytes_out)
@@ -803,7 +802,7 @@ rearm:
 }
 
 /* Return the number of free TX descriptor slots available for new submissions. */
-__iram int rtl8196e_ring_tx_free_count(struct rtl8196e_ring *ring)
+int rtl8196e_ring_tx_free_count(struct rtl8196e_ring *ring)
 {
 	int used;
 
@@ -896,7 +895,7 @@ bool rtl8196e_ring_tx_done_stuck(struct rtl8196e_ring *ring, u32 *idx)
 unsigned int rtl8196e_kick_threshold = 4;
 EXPORT_SYMBOL(rtl8196e_kick_threshold);
 
-static __iram void rtl8196e_ring_kick_pulse(void)
+static void rtl8196e_ring_kick_pulse(void)
 {
 	u32 icr = rtl8196e_readl(CPUICR);
 
@@ -908,7 +907,7 @@ static __iram void rtl8196e_ring_kick_pulse(void)
 	(void)rtl8196e_readl(CPUICR);
 }
 
-__iram void rtl8196e_ring_kick_tx(struct rtl8196e_ring *ring, bool was_empty)
+void rtl8196e_ring_kick_tx(struct rtl8196e_ring *ring, bool was_empty)
 {
 	if (was_empty) {
 		ring->pending_kicks = 0;
@@ -926,7 +925,7 @@ __iram void rtl8196e_ring_kick_tx(struct rtl8196e_ring *ring, bool was_empty)
 	}
 }
 
-__iram void rtl8196e_ring_kick_drain(struct rtl8196e_ring *ring)
+void rtl8196e_ring_kick_drain(struct rtl8196e_ring *ring)
 {
 	if (ring->pending_kicks) {
 		ring->pending_kicks = 0;

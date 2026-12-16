@@ -23,6 +23,8 @@
 #   KCONFIG_FILE=<file>  full kernel config (default: configs/reference-<line>.config).
 #   IMEM_POLICY_DIR=<d>  directory holding <version>.tsv I-MEM policies; the one
 #                        matching the line's exact version is applied if present.
+#                        Without a policy the I-MEM window stays empty: the
+#                        platform places nothing there by itself.
 #   IMEM_POLICY=<file>   exact policy file (overrides IMEM_POLICY_DIR).
 #   TEXT_LAYOUT_ROOT=<d> directory holding <version>/ text layouts (pads.patch,
 #                        layout.json); applied only together with a policy.
@@ -382,15 +384,13 @@ if ! grep -q "^${BOARD_DTB_SYM}=y" .config; then
 fi
 
 # Profiling reference for the I-MEM optimizer.  Keep it in an isolated build
-# tree (BUILD_TAG=imem-profile) and make the window genuinely empty: the PC
-# sampler only covers [_stext, _etext], so leaving historical residents in the
-# window would assign them a false weight of zero.  The command line is extended
+# tree (BUILD_TAG=imem-profile).  The window is empty, as in every build without
+# a policy: the PC sampler only covers [_stext, _etext], so a resident in the
+# window would get a false weight of zero.  The command line is extended
 # rather than replaced so the board DT keeps its normal console/root settings.
 if [ "${IMEM_PROFILE:-0}" = "1" ]; then
     echo "Fixing .config: I-MEM profiling reference (empty window, profile=4)..."
     scripts/config --enable RTL8196E_IMEM
-    scripts/config --disable RTL8196E_IMEM_DEFAULT_PLACEMENT
-    scripts/config --disable RTL8196E_IMEM_POC_IRAM
     scripts/config --enable PROFILING
     scripts/config --enable CMDLINE_BOOL
     scripts/config --disable CMDLINE_OVERRIDE
@@ -402,10 +402,6 @@ if [ "${IMEM_PROFILE:-0}" = "1" ]; then
         echo "ERROR: CONFIG_PROFILING did not survive olddefconfig" >&2
         exit 1
     }
-    grep -q '^# CONFIG_RTL8196E_IMEM_DEFAULT_PLACEMENT is not set' .config || {
-        echo "ERROR: the profiling reference would retain historical I-MEM residents" >&2
-        exit 1
-    }
     grep -q '^CONFIG_CMDLINE="profile=4"' .config || {
         echo "ERROR: profile=4 is absent from the profiling reference command line" >&2
         exit 1
@@ -415,17 +411,12 @@ fi
 
 # Production-layout reference for a reopened I-MEM campaign.  Unlike the
 # profiling image this changes no generic profiling option and adds no boot
-# argument; it only keeps the hardware window enabled while making it empty.
+# argument; it only makes sure the hardware window is enabled.  The window is
+# empty, as in every build without a policy.
 if [ "${IMEM_EMPTY:-0}" = "1" ]; then
     echo "Fixing .config: empty production I-MEM window..."
     scripts/config --enable RTL8196E_IMEM
-    scripts/config --disable RTL8196E_IMEM_DEFAULT_PLACEMENT
-    scripts/config --disable RTL8196E_IMEM_POC_IRAM
     make ARCH=$ARCH CROSS_COMPILE=$CROSS_COMPILE olddefconfig
-    grep -q '^# CONFIG_RTL8196E_IMEM_DEFAULT_PLACEMENT is not set' .config || {
-        echo "ERROR: the production reference would retain historical I-MEM residents" >&2
-        exit 1
-    }
     echo ""
 fi
 
@@ -435,13 +426,7 @@ fi
 if [ "$USE_IMEM_POLICY" = true ]; then
     echo "Fixing .config: release I-MEM policy $(basename "$IMEM_POLICY")..."
     scripts/config --enable RTL8196E_IMEM
-    scripts/config --disable RTL8196E_IMEM_DEFAULT_PLACEMENT
-    scripts/config --disable RTL8196E_IMEM_POC_IRAM
     make ARCH=$ARCH CROSS_COMPILE=$CROSS_COMPILE olddefconfig
-    grep -q '^# CONFIG_RTL8196E_IMEM_DEFAULT_PLACEMENT is not set' .config || {
-        echo "ERROR: release policy would retain historical I-MEM residents" >&2
-        exit 1
-    }
     echo ""
 fi
 
@@ -584,8 +569,8 @@ echo ""
 # I-MEM is filled once from its SDRAM shadow at boot and is not coherent with
 # later text writes.  A runtime patch site in the window would therefore be
 # changed in SDRAM while the CPU kept executing the stale SRAM instruction.
-# This is a hardware invariant, so gate every I-MEM build, independently of
-# whether it uses the historical placement or an optimized manifest.
+# This is a hardware invariant, so gate every I-MEM build, whatever policy or
+# manifest filled the window.
 if grep -q '^CONFIG_RTL8196E_IMEM=y' .config; then
     python3 "${IMEM_TOOLS}/scan_dynamic_code.py" \
         --reference "$BUILD_DIR" --config "$BUILD_DIR/.config" \

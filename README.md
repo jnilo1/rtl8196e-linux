@@ -107,7 +107,7 @@ is the minimum it must contain to target this SoC (`CONFIG_REALTEK`,
 `CONFIG_SOC_RTL8196E`, `CONFIG_CPU_RLX4181`, `CONFIG_CPU_BIG_ENDIAN`); merge it
 over any base with `scripts/kconfig/merge_config.sh`, then `olddefconfig`.
 
-Without `CVIMG`, the build stops at `vmlinuz.bin`. A firmware passes its own settings through the environment; `kernel/build_kernel.sh --help` lists them: `KCONFIG_FILE`, `IMEM_POLICY_DIR`, `TEXT_LAYOUT_ROOT`, `TOOLCHAIN_DIR`, `CVIMG`, `LOCALVERSION_BASE`, `BUILD_ROOT`, `IMAGE_OUT`.
+Without `CVIMG`, the build stops at `vmlinuz.bin`. A firmware passes its own settings through the environment; `kernel/build_kernel.sh --help` lists them: `KCONFIG_FILE`, `IMEM_POLICY_DIR`, `TEXT_LAYOUT_ROOT`, `TOOLCHAIN_DIR`, `CVIMG`, `LOCALVERSION_BASE`, `BUILD_ROOT`, `IMAGE_OUT`. The platform places nothing in the on-chip I-MEM by itself: a firmware fills it with its own policy (`IMEM_POLICY_DIR`, tools in `kernel/imem/`), and without one the window stays empty.
 
 ## Adding a kernel line
 

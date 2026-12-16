@@ -54,10 +54,9 @@ by an 8 h OTBR soak at 460 800 baud with zero overruns.
    `realtek_soc_irq_handler` on each. The handler reads `GIMR & GISR` and
    dispatches every pending bit (`__ffs` order, lowest first), so whichever
    IP fires first drains all ready sources; the sibling IP then takes the
-   documented spurious path (`pending == 0`, enter/exit only). The handler
-   carries `__iram`, but release builds disable the default placement and
-   let the release I-MEM policy decide residency; neither current policy
-   lists the handler, so it runs from normal kernel text.
+   documented spurious path (`pending == 0`, enter/exit only). Whether the
+   handler is resident in I-MEM is decided by the firmware's I-MEM policy;
+   without one it runs from normal kernel text.
 3. **Legacy irqdomain**, 32 hwirqs at fixed virq base 16
    (`irq_domain_create_legacy`), `xlate_onecell`. `intc_map()` caches the
    virqs of the three hot sources (12/13/15) for the handler's `switch`;
@@ -115,7 +114,7 @@ DT node: `intc@3000`, compatible `realtek,rtl819x-intc`,
    write per interrupt.
 5. **`pending = GIMR & GISR`**, never GISR alone — masked sources must not
    be dispatched.
-6. **The handler's I-MEM residency belongs to the release policy** — in
-   shipped images `__iram` is a no-op and `scripts/imem/policies/<kernel>.tsv`
-   decides what is resident (today: not the handler); change that by a
-   bench-gated policy update, not by editing the annotation.
+6. **The handler's I-MEM residency belongs to the firmware's policy** — the
+   platform places nothing in I-MEM by itself; a firmware's
+   `<kernel>.tsv` policy decides what is resident. Change residency by a
+   bench-gated policy update, not by annotating the source.

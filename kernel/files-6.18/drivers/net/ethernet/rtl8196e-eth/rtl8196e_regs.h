@@ -22,7 +22,7 @@ static inline void *rtl8196e_uncached_addr(void *p)
  * (ETH-S01 decision): on MIPS, ioremap of these low-512MB physical
  * windows returns the very same KSEG1 alias, so pointer routing would
  * only replace a foldable lui+lw/sw pair with an unfoldable dependent
- * load in __iram hot paths (ISR, kick, NAPI) -- the class of "obvious"
+ * load in the hot paths (ISR, kick, NAPI) -- the class of "obvious"
  * change this platform has benched and rejected before (F11/F13/F15).
  * The constants are an *enforced* invariant, not an assumption: probe
  * claims the three DT reg windows and fails if any ioremap result

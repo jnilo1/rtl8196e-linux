@@ -18,7 +18,7 @@ Everything in this repository is written in **English**: code, comments, documen
 ## Scope
 
 - Belongs here: what follows from the silicon — toolchain patches, kernel patches, overlay (`arch/mips/realtek`, drivers), board devicetrees, I-MEM tools, reference configurations used to check that everything builds.
-- Stays in each firmware: full kernel configuration, I-MEM policies and text layouts, images, flash scripts, benches, throughput figures.
+- Stays in each firmware: full kernel configuration, I-MEM policies and text layouts, images, flash scripts, benches, throughput figures. The platform places nothing in I-MEM by itself: no `__iram`-style annotation in the sources, no default set; without a policy the window is empty.
 - Documents here name driver versions only, never a firmware's release number, its kernel pins or the versions of its userland (no "Active release" rows, no SSH server version): those change with each firmware release and mean nothing to the others. Past releases quoted as history ("shipped in v4.0.0") are fine.
 - Kernel lines are listed in `kernel/lines.tsv`. Keep scripts line-agnostic: a new line is a new row plus its `patches-<line>/`, `files-<line>/` and reference config, never a new code path.
 

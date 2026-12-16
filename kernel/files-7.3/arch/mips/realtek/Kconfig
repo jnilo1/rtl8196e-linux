@@ -53,45 +53,22 @@ choice
 endchoice
 
 config RTL8196E_IMEM
-	bool "Use on-chip I-MEM for hot-path functions"
+	bool "Reserve the on-chip I-MEM window"
 	depends on SOC_RTL8196E
 	default y
 	help
-	  Place hot-path functions (IRQ dispatch, NAPI poll, TX submit,
-	  DMA cache ops) in the 16 KB on-chip instruction SRAM (I-MEM)
-	  for zero wait-state instruction fetch.  The RLX4181 COP3
-	  coprocessor maps a 16 KB SDRAM region to the on-chip SRAM
-	  at boot time via IRAM Fill.
+	  Reserve a 16 KB-aligned .iram window in the kernel image and, when
+	  it is not empty, map it at boot to the 16 KB on-chip instruction
+	  SRAM (I-MEM) through the RLX4181 COP3 Instruction Window, for
+	  zero wait-state instruction fetch.
+
+	  The platform places nothing there by itself: a firmware fills the
+	  window at build time with its own I-MEM policy (IMEM_POLICY or
+	  IMEM_POLICY_DIR in kernel/build_kernel.sh, tools in kernel/imem/).
+	  Without a policy the window stays empty and the boot code leaves
+	  the Instruction Window unprogrammed.
 
 	  If unsure, say Y.
-
-config RTL8196E_IMEM_DEFAULT_PLACEMENT
-	bool "Place the default set of hot functions in I-MEM"
-	depends on RTL8196E_IMEM
-	default y
-	help
-	  When enabled (the production default), the existing __iram /
-	  __iram_hotpath / __iram_gen / __iram_fwd annotations scattered
-	  across the tree resolve to real section attributes, and the
-	  matching functions are loaded into on-chip I-MEM at boot.
-
-	  When disabled, those annotations expand to nothing.  Functions
-	  marked with the dedicated __iram_poc macro still get placed
-	  (controlled by RTL8196E_IMEM_POC_IRAM below), which lets the
-	  IRAM PoC isolate one or two specific functions in I-MEM without
-	  competing for the 16 KB budget with the rest of the default set.
-
-	  Disable only for IRAM PoC measurements.  Keep Y for production.
-
-config RTL8196E_IMEM_POC_IRAM
-	bool "Activate __iram_poc placement (PoC code in I-MEM)"
-	depends on RTL8196E_IMEM
-	default n
-	help
-	  When enabled, functions annotated with __iram_poc are placed in
-	  the .iram linker section and loaded into on-chip I-MEM.  Used
-	  by the IRAM PoC to opt one or two specific functions into IRAM
-	  in isolation (typically alongside RTL8196E_IMEM_DEFAULT_PLACEMENT=n).
 
 # CONFIG_RTL8196E_IMEM_POC_DRAM was removed in v3.4.2: the v3.4.0 IRAM
 # PoC measured -4 % UDP TX when ring metadata was placed in DMEM, so no

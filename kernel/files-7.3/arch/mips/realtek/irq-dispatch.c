@@ -16,7 +16,6 @@
 
 #include <asm/irq_cpu.h>
 #include <asm/mipsregs.h>
-#include <asm/mach-realtek/imem.h>
 #include <linux/rtl819x_intc_stats.h>
 
 /*
@@ -64,7 +63,7 @@
  * Note: Uses independent if statements (not else-if) to handle multiple
  * simultaneous interrupts in a single dispatch call, reducing latency.
  */
-asmlinkage __iram void plat_irq_dispatch(void)
+asmlinkage void plat_irq_dispatch(void)
 {
     unsigned long pending = read_c0_status() & read_c0_cause() & ST0_IM;
 

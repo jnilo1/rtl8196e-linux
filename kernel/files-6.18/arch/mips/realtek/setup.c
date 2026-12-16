@@ -193,8 +193,8 @@ void __init plat_mem_setup(void)
 	 * SRAMs, giving zero wait-state instruction and data access on the
 	 * Ethernet hot path.
 	 *
-	 * Must be called before any code annotated with __iram_fwd / __iram_gen
-	 * is executed, and before cache invalidation in later init stages could
+	 * Must be called before any code placed in the I-MEM window is
+	 * executed, and before cache invalidation in later init stages could
 	 * interfere.  plat_mem_setup() is the earliest available hook that has
 	 * a working C environment.
 	 */

@@ -18,9 +18,10 @@
  * Called once during early boot from plat_mem_setup() in setup.c.
  *
  * Production status (May 2026):
- *   - The I-MEM path is in production: ~6 KB of __iram-marked hot path
- *     code is pinned in on-chip SRAM at boot (see imem.h, .iram section
- *     in vmlinux.lds.S).
+ *   - The I-MEM path is in production when the firmware supplies an
+ *     I-MEM policy: the sections it selects (.iram.sel.*, see the .iram
+ *     section in vmlinux.lds.S and kernel/imem/) are pinned in on-chip
+ *     SRAM at boot.  Without a policy the window is empty and skipped.
  *   - The D-MEM path is dormant: the v3.4.0 IRAM PoC measured -4 % UDP
  *     TX when ring metadata was placed in DMEM (the COP3 DW indirection
  *     costs more than on-chip SRAM saves, since the data was already
@@ -30,8 +31,8 @@
  *     short-circuits via skip_dram.
  *   - The DMEM init sequence is kept here as the documented reference
  *     for the 4-stage SDRAM->DMEM copy, in case future work needs it.
- *     Re-enabling DMEM requires (1) re-introducing a __dram macro in
- *     imem.h, (2) annotating data with it, and (3) verifying the SDRAM
+ *     Re-enabling DMEM requires (1) introducing a __dram section
+ *     macro, (2) annotating data with it, and (3) verifying the SDRAM
  *     range immediately after .dram is still kernel-image-resident
  *     (stage (c) below relies on that).  The fix that landed in
  *     abe7f19 ("fix(imem): correct IMEM/DMEM init") corrected two
@@ -108,10 +109,9 @@ LEAF(_imem_dmem_init)
 	 *    Strip KSEG0/KSEG1 bits → physical address (bits [27:14]).
 	 *    The hardware will cache this 16 KB SDRAM range in on-chip SRAM.
 	 *
-	 *    Skip if __iram == __iram_tail (no .iram annotations active).
-	 *    With CONFIG_RTL8196E_IMEM_DEFAULT_PLACEMENT=n and the IRAM
-	 *    PoC running DMEM-only, .iram is empty and the linker placed
-	 *    .dram immediately after it (same physical address).  Programming
+	 *    Skip if __iram == __iram_tail (no I-MEM policy applied).
+	 *    With .iram empty the linker places .dram immediately after
+	 *    it (same physical address).  Programming
 	 *    the IW window here would cause the IW and DW windows to overlap
 	 *    on the same physical SDRAM range, which yields undefined
 	 *    hardware behavior and bricks the boot.

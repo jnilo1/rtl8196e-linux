@@ -10,7 +10,8 @@ shell scripts named below (`build_profile_reference.sh`, `capture_profile.sh`,
 `analyze_captures.sh`, `build_optimized_candidate.sh`, `confirm_candidates.sh`),
 the bench harness, and the resulting `policies/` and `layouts/` — belongs to
 each firmware. The procedure below is rtl8196e-gateway's, where those scripts
-live in `3-Main-SoC-Realtek-RTL8196E/32-Kernel/scripts/imem/`.
+live in `3-Main-SoC-Realtek-RTL8196E/32-Kernel/scripts/imem/`. The kernel
+itself places nothing in I-MEM: without a policy the window is empty.
 
 The procedure starts from an empty 16 KiB I-MEM window. It does not inherit a
 previous release's function list. The previous production policy is rebuilt on
@@ -86,29 +87,9 @@ Coverage does not predict throughput, especially on 6.18: on 6.18.54, `w = 0.5`
 matched the incumbent's TX coverage and still lost 2.3 Mbit/s of TCP TX against
 it. A policy carried across a line switch can fit the window and pass the
 structural gate yet cost TX: the 7.2.8 policy on 7.3.3 lost 3.2 Mbit/s against
-7.2.8, paired, and the 7.3.3 re-selection recovered it. Results so far:
-
-| Line | Weight | TCP TX | TCP RX | Verdict |
-|---|---:|---:|---:|---|
-| 7.2.8 | 0 | 86.2 | 90.7 | RX regression |
-| 7.2.8 | 0.25 | 86.3 | 93.6 | tie with 0.5 |
-| 7.2.8 | 0.5 | 86.4 | 93.7 | shipped |
-| 6.18.54 | incumbent (6.18.45 selection) | 82.8 | 92.6 | mean of three runs |
-| 6.18.54 | 0.1 | 82.8 | 93.7 | shipped |
-| 6.18.54 | 0.5 | 80.5 | 93.4 | TX regression |
-| 6.18.62 | reference (6.18.54 image) | 83.5 | 93.7 | mean of three runs |
-| 6.18.62 | 0.1 | 83.5 | 93.6 | shipped |
-| 6.18.62 | 0.25 | 83.1 | 93.7 | passes, lower TX |
-| 7.3.3 | carried 7.2.8 policy | 83.7 | 93.8 | TX regression |
-| 7.3.3 | reference (7.2.8 image) | 86.9 | 93.6 | mean of four runs |
-| 7.3.3 | 0.1 | 85.6 | 93.3 | lower TX |
-| 7.3.3 | 0.25 | 86.5 | 93.3 | shipped |
-| 6.18.66 | reference (6.18.62 image) | 84.3 | 93.6 | mean of three runs |
-| 6.18.66 | 0.1 | 85.1 | 93.7 | shipped |
-| 6.18.66 | 0.25 | 83.7 | 93.0 | passes, lower TX |
-| 7.3.7 | reference (7.3.3 image) | 86.1 | 93.4 | mean of three runs |
-| 7.3.7 | 0.1 | 85.1 | 91.0 | RX regression |
-| 7.3.7 | 0.25 | 86.4 | 93.0 | shipped |
+7.2.8, paired, and the 7.3.3 re-selection recovered it. Each firmware records
+the weights it benched on each release next to its policies (rtl8196e-gateway:
+`3-Main-SoC-Realtek-RTL8196E/32-Kernel/scripts/imem/README.md`).
 
 Build the production-layout candidate from the resulting manifest:
 
@@ -178,9 +159,9 @@ A **text layout** compensates it without touching any function: never-executed
 pad objects (`pad_*.S`, one `.space` in `.text.__text_pad_NNNN`, global symbol,
 kept alive by `-u`) inserted in `obj-y` order ahead of chosen objects so that
 each zone of hot functions lands either on the previous release's colours or
-exactly on its own. Layouts live under `layouts/<KERNEL_VERSION>/`. The
-mechanism is dormant for the pinned releases: only `layouts/6.18.51/` exists,
-so 6.18.66 and 7.3.9 build unpadded. A layout holds:
+exactly on its own. A firmware keeps its layouts under
+`layouts/<KERNEL_VERSION>/` and passes them with `TEXT_LAYOUT_ROOT`; a version
+without one builds unpadded. A layout holds:
 
 - `pads.patch` — the pad objects and their Makefile insertions; applied by
   `build_kernel.sh` after `patches-<line>/` to **production builds only**

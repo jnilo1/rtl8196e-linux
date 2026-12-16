@@ -94,7 +94,7 @@ as intentional (F17/ETHDRV-006; ETH-S01 tracks the ioremap cleanup).
 
 ## 4. Data paths
 
-### TX (`start_xmit`, `__iram`)
+### TX (`start_xmit`)
 
 1. linearize if needed; `skb_put_padto(ETH_ZLEN)` **before** any flush
    (info-leak guard, ETH-001);
@@ -149,7 +149,7 @@ on a moving queue. The arm is guarded by `timer_pending()` so the TX hot
 path pays nothing once armed (an unconditional `mod_timer` per packet cost
 ~5 % TX on this CPU; see the archived performance record (rtl8196e-gateway's `PERFORMANCE.md`, "History")).
 
-### RX (`rtl8196e_ring_rx_poll` from NAPI, `__iram`)
+### RX (`rtl8196e_ring_rx_poll` from NAPI)
 
 For each RISC-owned pkthdr entry, up to budget: validate the pkthdr
 pointer against the exact RX sub-pool and cache-line element stride
@@ -233,7 +233,7 @@ path was the producer.
 
 ### IRQ / NAPI
 
-ISR (`__iram`): read `CPUIISR ∧ CPUIIMR`, W1C owned bits only,
+ISR: read `CPUIISR ∧ CPUIIMR`, W1C owned bits only,
 `IRQ_NONE` otherwise; LINK_CHANGE updates carrier inline. RX_DONE /
 RUNOUT and **both** timer kicks go through the shared
 `rtl8196e_napi_kick()`: mask device IRQs **first**, then publish
@@ -352,7 +352,7 @@ down/up recovers).
 | sysc syscon regmap | `rtl819x.dtsi` | PIN_MUX_SEL/PIN_MUX_SEL_2 writes in `hw_init` — shared with `8250_rtl819x` and `gpio-rtl819x` (the former ETHDRV-007 / GPIO-007 contention is closed in v2.7: 0x44 fields derive from the GPIO node) |
 | `gpio0` node `gpio-line-names` + `realtek,led-pads` | board DTS | decides each B2–B6 pad's 0x44 function — named → GPIO (`0b11`), in `led-pads` → LED_PORTn (`0b00`), neither → unclaimed GPIO/Hi-Z (`0b11`); `led-pads` absent → v2.7 fallback (unnamed → `0b00`) |
 | Ethernet `lan-led-gpios` | board DTS | active-low GPIO descriptor for the same physical LAN LED pad: Lidl B6, Sengled G4 B2; preloads the inactive level and lets `led_mode=off` disconnect only that pad from the ASIC |
-| `__iram` (`asm/mach-realtek/imem.h`) | arch overlay | marks the hot functions (xmit, poll, ISR, ring ops) for the historical default placement in the 16 KB zero-wait I-MEM. Release builds disable that placement and apply the per-version I-MEM policy (`scripts/imem/policies/`), which is selected from profiles; `__iram` is then empty |
+| I-MEM policy (`IMEM_POLICY`, `kernel/imem/`) | consuming firmware | decides which hot functions (xmit, poll, ISR, ring ops…) are resident in the 16 KB zero-wait I-MEM; the platform places nothing there by itself |
 | `dma_cache_*` (`asm/cacheflush.h`) | MIPS arch | the entire coherency model of §3 |
 | S10network (userdata) | rootfs/userdata | persists the random MAC across boots (`ifconfig hw ether` at boot) |
 | `scripts/test_rtl8196e_eth.sh` | `32-Kernel/scripts/` | the mandatory regression gate (OTBR stopped); current figures in rtl8196e-gateway's `PERFORMANCE.md`, release floors `THR_TX_FLOOR`/`THR_RX_FLOOR` in `bench_release_iperf3.sh` |
@@ -364,9 +364,9 @@ down/up recovers).
   plain `function` tracer works with a small `set_ftrace_filter` (a handful of
   functions around the driver) and a trace buffer of 8 MB or more; compute the
   timings offline from the timestamps.
-- Code placed in a custom text section, such as `__iram` under the default
-  placement, is excluded from mcount instrumentation and cannot be traced; time
-  it with explicit `ktime_get_ns()` counters instead.
+- Code placed in a custom text section through a section attribute is excluded
+  from mcount instrumentation and cannot be traced; time it with explicit
+  `ktime_get_ns()` counters instead.
 - The I-MEM selection does not trace at all: it samples the program counter with
   the kernel's `profile=` sampler on a dedicated profiling image
   (`scripts/imem/README.md`).
