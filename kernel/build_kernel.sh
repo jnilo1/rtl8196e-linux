@@ -29,6 +29,10 @@
 #   TEXT_LAYOUT_ROOT=<d> directory holding <version>/ text layouts (pads.patch,
 #                        layout.json); applied only together with a policy.
 #   TEXT_LAYOUT_DIR=<d>  exact layout directory (overrides TEXT_LAYOUT_ROOT).
+#   I-MEM campaign builds (imem/README.md, "Build contract"): IMEM_PROFILE=1,
+#                        IMEM_EMPTY=1, IMEM_POLICY_DISABLE=1, IMEM_HOLE_ROOTS=<syms>,
+#                        TEXT_LAYOUT_DISABLE=1, TEXT_LAYOUT_RECORD=1,
+#                        TEXT_PAD_ROOTS=<syms>, VMLINUX_LINK_MAP=1.
 #   TOOLCHAIN_DIR=<d>    Lexra toolchain prefix (default: <platform>/x-tools/
 #                        mips-lexra-linux-musl). A mips-lexra-linux-musl-gcc already
 #                        on PATH takes precedence (Docker images).
