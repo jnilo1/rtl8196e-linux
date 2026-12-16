@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Last updated** | 2026-06-12 |
-| **Driver version** | 1.2 |
+| **Last updated** | 2026-12-16 |
+| **Driver version** | 1.3 |
 
 Architecture companion to [`AUDIT.md`](AUDIT.md). Explains what the RTL8196E
 interrupt controller actually is, how the driver maps it onto the Linux

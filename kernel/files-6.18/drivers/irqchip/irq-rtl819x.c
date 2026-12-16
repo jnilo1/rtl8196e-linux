@@ -29,7 +29,7 @@
 #include <linux/io.h>
 #include <linux/rtl819x_intc_stats.h>
 
-#define DRV_VERSION "1.2"
+#define DRV_VERSION "1.3"
 
 /*
  * Dispatch statistics, no longer read in-tree since the rtl819x watchdog
@@ -96,7 +96,8 @@ static unsigned int switch_virq;
  * realtek_soc_irq_init - Configure interrupt routing registers
  *
  * Sets up IRR registers to route peripheral interrupts to CPU interrupt lines.
- * Configuration: Timer→IP7, UART1→IP4, Switch→IP3, UART0→IP2 (cascaded).
+ * Configuration: Timer→IP7, UART1→IP4, Switch→IP3, UART0 and PCIe→IP2
+ * (cascaded).
  *
  * Priority rationale (Lidl/Silvercrest Zigbee gateway):
  *   plat_irq_dispatch() services pending IPs in order IP7 > IP4 > IP3 > IP2.
@@ -126,7 +127,10 @@ static void realtek_soc_irq_init(void)
 
 	ic_w32(irr1_val, REALTEK_IC_REG_IRR1);
 
-	/* IRR2: PCIe (GIMR bit 21) → IP2 (cascaded, virq 37); masked until a PCIe driver requests it */
+	/*
+	 * IRR2: PCIe (GIMR bit 21) → IP2 (cascaded, virq 37); masked until a
+	 * PCIe driver requests it.
+	 */
 	irr2_val = (0x2 << 20);
 	ic_w32(irr2_val, REALTEK_IC_REG_IRR2);
 
@@ -430,7 +434,7 @@ static int __init intc_of_init(struct device_node *node, struct device_node *par
 	 */
 	ic_w32(BIT(REALTEK_HW_TC0_BIT), REALTEK_IC_REG_MASK);
 
-	pr_info("irq-rtl819x v" DRV_VERSION " (J. Nilo) - Timer:IP7, UART1:IP4, Switch:IP3, UART0:IP2\n");
+	pr_info("irq-rtl819x v" DRV_VERSION " (J. Nilo) - Timer:IP7, UART1:IP4, Switch:IP3, UART0:IP2, PCIe:IP2\n");
 
 	return 0;
 

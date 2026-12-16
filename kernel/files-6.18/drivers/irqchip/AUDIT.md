@@ -6,11 +6,11 @@
 
 | Current state | Authoritative value |
 |---|---|
-| **Current implementation** | `irq-rtl819x` v1.2 |
+| **Current implementation** | `irq-rtl819x` v1.3 |
 | **Audited code** | driver 1.2 (`DRV_VERSION` in `irq-rtl819x.c`) |
 | **Last audit pass** | 2026-07-22 — A3, targeted diagnostic-hygiene review |
 | **Last fully audited baseline** | v1.1 (A2 plus implemented recommendations) |
-| **Post-baseline changes** | v1.2 corrects CPU-line labels/counters and diagnostic semantics; routing and interrupt data path are unchanged |
+| **Post-baseline changes** | v1.2 corrects CPU-line labels/counters and diagnostic semantics; v1.3 routes PCIe (GIMR bit 21) to the IP2 cascade, masked until a driver requests it; the other routes and the interrupt data path are unchanged |
 | **Validation state** | A2 boot-verified on target; A3 independently reviewed with no security/runtime defect |
 | **Maintained kernels** | Linux 6.18 and 7.3, identical source |
 | **Current finding registry** | §4 |
@@ -24,6 +24,7 @@
 | A1 | 2026-05-01 | pre-v1.0 | IRQ-001…007 and PERF-UART1-IRR established; driver 1.0 shipped in v3.4.0 | historical |
 | A2 | 2026-06-12 | v1.0 → v1.1 | IRQ-008/009 fixed; IRQ-010 accepted; IRQ-S01/S02 implemented | build and target boot/interrupt check |
 | A3 | 2026-07-22 | v1.1 → v1.2 | corrected IP3/IP4 labels, TC0 counter and telemetry meaning; no routing change | targeted independent source review |
+| R1 | 2026-12-16 | v1.2 → v1.3 | contributed PCIe routing reviewed at merge: bit 21 is PCIE0 in the vendor `bspchip.h`, its IRR2 field starts at bit 20, the cascade dispatches only `GIMR & GISR` | build on both lines, boot and Ethernet bench on a single-port board |
 
 A2 superseded the A1 document; the legacy IDs are kept in §4 with statuses
 re-verified against the A2 baseline.
