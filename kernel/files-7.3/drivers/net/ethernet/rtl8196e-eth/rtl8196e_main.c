@@ -430,6 +430,35 @@ static int rtl8196e_port_from_mask(u16 mask)
 	return -EINVAL;
 }
 
+/* First member port with link, or -1. */
+static int rtl8196e_link_port(struct rtl8196e_priv *priv)
+{
+	int port;
+
+	for (port = 0; port < 5; port++)
+		if ((priv->portmask & BIT(port)) && rtl8196e_hw_link_up(&priv->hw, port))
+			return port;
+	return -1;
+}
+
+/* An interface spanning several ports has carrier while any member port has link. */
+static bool rtl8196e_link_any(struct rtl8196e_priv *priv)
+{
+	return rtl8196e_link_port(priv) >= 0;
+}
+
+/* First member port whose switch-core PHY interface is disabled, or -1. */
+static int rtl8196e_phyif_lost_port(struct rtl8196e_priv *priv)
+{
+	int port;
+
+	for (port = 0; port < 5; port++)
+		if ((priv->portmask & BIT(port)) &&
+		    !(rtl8196e_readl(PCRP0 + (port << 2)) & EnablePHYIf))
+			return port;
+	return -1;
+}
+
 /* Periodic link poll timer: update carrier state and reschedule. */
 static void rtl8196e_link_timer_fn(struct timer_list *t)
 {
@@ -442,7 +471,7 @@ static void rtl8196e_link_timer_fn(struct timer_list *t)
 	if (unlikely(READ_ONCE(priv->swcore_recovery_failed))) {
 		netif_carrier_off(priv->ndev);
 	} else {
-		link = rtl8196e_hw_link_up(&priv->hw, priv->phy_port);
+		link = rtl8196e_link_any(priv);
 		if (link)
 			netif_carrier_on(priv->ndev);
 		else
@@ -525,6 +554,7 @@ static void rtl8196e_swcore_retry_timer_fn(struct timer_list *t)
 static void rtl8196e_swcore_check_timer_fn(struct timer_list *t)
 {
 	struct rtl8196e_priv *priv = timer_container_of(priv, t, swcore_check_timer);
+	int lost_port;
 
 	if (!netif_running(priv->ndev))
 		return;
@@ -584,15 +614,16 @@ static void rtl8196e_swcore_check_timer_fn(struct timer_list *t)
 	 * needed; netif_running() is already enforced at the top of this timer.
 	 * Require RTL8196E_PHYIF_LOST_THRESH consecutive clear reads so the brief
 	 * clear-then-reenable window of our own deep reset cannot self-trigger,
-	 * then escalate to the same FullAndSemiReset the vendor reaches.
+	 * then escalate to the same FullAndSemiReset the vendor reaches. Every
+	 * member port is checked: open() and the deep reset set the bit on each.
 	 */
-	if (priv->phy_port >= 0 &&
-	    !(rtl8196e_readl(PCRP0 + (priv->phy_port << 2)) & EnablePHYIf)) {
+	lost_port = rtl8196e_phyif_lost_port(priv);
+	if (lost_port >= 0) {
 		if (++priv->phyif_lost_cnt >= RTL8196E_PHYIF_LOST_THRESH) {
 			priv->phyif_lost_cnt = 0;
 			netdev_warn(priv->ndev,
 				    "switch-core PHY interface lost on port %d\n",
-				    priv->phy_port);
+				    lost_port);
 			rtl8196e_eth_diag_log(priv, "phyif-lost");
 			schedule_work(&priv->swcore_reset_work);
 		}
@@ -616,15 +647,21 @@ rearm:
 static int rtl8196e_hw_reprogram(struct rtl8196e_priv *priv)
 {
 	struct net_device *ndev = priv->ndev;
-	int ret;
+	int ret, port;
 
 	rtl8196e_hw_set_rx_rings(&priv->hw,
 				   rtl8196e_ring_rx_pkthdr_base(priv->ring),
 				   rtl8196e_ring_rx_mbuf_base(priv->ring));
 	rtl8196e_hw_set_tx_ring(&priv->hw, rtl8196e_ring_tx_desc_base(priv->ring));
-	ret = rtl8196e_hw_init_phy(&priv->hw, priv->phy_port, priv->phy_id);
-	if (ret)
-		return ret;
+	for (port = 0; port < 5; port++) {
+		int phy = port == priv->phy_port ? priv->phy_id : port;
+
+		if (!(priv->portmask & BIT(port)))
+			continue;
+		ret = rtl8196e_hw_init_phy(&priv->hw, port, phy);
+		if (ret)
+			return ret;
+	}
 	ret = rtl8196e_hw_vlan_setup(&priv->hw, priv->vlan_id, 0,
 				     priv->portmask | rtl8196e_cpu_port_mask,
 				     priv->iface.untag_ports);
@@ -695,7 +732,7 @@ static int rtl8196e_open(struct net_device *ndev)
 
 	netdev_reset_queue(ndev);	/* rings are pristine (stop() reset them) */
 	netif_start_queue(ndev);
-	link = rtl8196e_hw_link_up(&priv->hw, priv->phy_port);
+	link = rtl8196e_link_any(priv);
 	if (link)
 		netif_carrier_on(ndev);
 	else
@@ -1290,7 +1327,7 @@ static __iram irqreturn_t rtl8196e_isr(int irq, void *dev_id)
 	rtl8196e_writel(status, CPUIISR);
 
 	if (unlikely(status & LINK_CHANGE_IP)) {
-		link = rtl8196e_hw_link_up(&priv->hw, priv->phy_port);
+		link = rtl8196e_link_any(priv);
 		if (link)
 			netif_carrier_on(ndev);
 		else
@@ -1386,7 +1423,8 @@ static void rtl8196e_get_drvinfo(struct net_device *ndev,
  * The 4 RTL8196E PHYs are managed internally by the switch ASIC; we expose
  * what PSRPx says (10/100, half/full) rather than pretending it is a vanilla
  * MII PHY. Autoneg is always on at the PHY level — the driver never disables
- * it — so we advertise/report TP medium with autoneg enabled.
+ * it — so we advertise/report TP medium with autoneg enabled. With several
+ * member ports, the first one with link is reported, else phy_port.
  */
 static int rtl8196e_get_link_ksettings(struct net_device *ndev,
 				       struct ethtool_link_ksettings *cmd)
@@ -1394,9 +1432,11 @@ static int rtl8196e_get_link_ksettings(struct net_device *ndev,
 	struct rtl8196e_priv *priv = netdev_priv(ndev);
 	bool link = false, full_duplex = false;
 	int speed = -1;
+	int port = rtl8196e_link_port(priv);
 
-	rtl8196e_hw_link_status(&priv->hw, priv->phy_port,
-				&link, &speed, &full_duplex);
+	if (port < 0)
+		port = priv->phy_port;
+	rtl8196e_hw_link_status(&priv->hw, port, &link, &speed, &full_duplex);
 
 	ethtool_link_ksettings_zero_link_mode(cmd, supported);
 	ethtool_link_ksettings_add_link_mode(cmd, supported, 10baseT_Half);
@@ -1415,7 +1455,7 @@ static int rtl8196e_get_link_ksettings(struct net_device *ndev,
 	ethtool_link_ksettings_add_link_mode(cmd, advertising, TP);
 
 	cmd->base.port = PORT_TP;
-	cmd->base.phy_address = priv->phy_id;
+	cmd->base.phy_address = port == priv->phy_port ? priv->phy_id : port;
 	cmd->base.autoneg = AUTONEG_ENABLE;
 	cmd->base.speed = link && speed > 0 ? speed : SPEED_UNKNOWN;
 	cmd->base.duplex = link ? (full_duplex ? DUPLEX_FULL : DUPLEX_HALF)

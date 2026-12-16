@@ -81,7 +81,9 @@ audit history in `AUDIT.md`, per-release throughput in rtl8196e-gateway's `PERFO
   - `untag-ports` — untag bitmask; must be a subset of `member-ports`
     (since v2.4)
   - `mtu` — MTU (default: 1500, accepted range 576–1500)
-  - `phy-id` — PHY address for MDIO (default: same as port number)
+  - `phy-id` — PHY address for MDIO (default: same as port number).
+    It applies to the lowest member port only; the other member ports
+    use their port number as their MDIO address.
   - `link-poll-ms` — link status polling interval (also on parent node)
 - Additional interface nodes are silently ignored (the first child
   with `reg = <0>` wins; a warning is emitted only when no
@@ -195,8 +197,8 @@ The four `.c` files build into `rtl8196e_eth.o` (`Makefile` in this directory).
   the recovery fingerprint, then defers the ring/switch reset to the
   deep-reset worker (shared, serialized against the other recovery sites).
 - Switch-core recovery: poll-side RUNOUT-storm resync + a periodic
-  watchdog (TX-done-stuck / PHY-interface-lost / drop-flood-with-desync)
-  that escalates to a full switch-core deep reset from a workqueue.
+  watchdog (TX-done-stuck / PHY-interface-lost on any member port /
+  drop-flood-with-desync) that escalates to a full switch-core deep reset from a workqueue.
 - ISR and timer NAPI kicks share one helper that masks device IRQs before
   publishing `NAPI_STATE_SCHED`. If NAPI is already active, the mask remains
   closed and the current poll records the missed event before completing.
@@ -211,7 +213,10 @@ The four `.c` files build into `rtl8196e_eth.o` (`Makefile` in this directory).
 
 - Minimal PHY init sequence extracted from legacy driver, isolated in
   `rtl8196e_hw.c`.
-- Link status read from port registers (PSRPx).
+- Link status read from port registers (PSRPx). With several
+  `member-ports`, every member PHY is initialised and the carrier is up
+  while any of them has link. `ethtool` reports the speed and duplex of
+  the first member port with link, else of the lowest member port.
 - `netif_carrier_on/off` updated on link change IRQ and poll timer.
 - Link poll timer interval configurable via DT (`link-poll-ms`) or module
   param.
