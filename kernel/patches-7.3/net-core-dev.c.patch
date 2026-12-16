@@ -13,7 +13,7 @@
  static DEFINE_SPINLOCK(ptype_lock);
  struct list_head ptype_base[PTYPE_HASH_SIZE] __read_mostly;
  
-@@ -6846,7 +6852,7 @@
+@@ -6852,7 +6858,7 @@
   * The entry's receive function will be scheduled to run.
   * Consider using __napi_schedule_irqoff() if hard irqs are masked.
   */
@@ -22,7 +22,7 @@
  {
  	unsigned long flags;
  
-@@ -6898,7 +6904,7 @@
+@@ -6904,7 +6910,7 @@
   * because the interrupt disabled assumption might not be true
   * due to force-threaded interrupts and spinlock substitution.
   */
@@ -31,9 +31,9 @@
  {
  	if (!IS_ENABLED(CONFIG_PREEMPT_RT))
  		____napi_schedule(this_cpu_ptr(&softnet_data), n);
-@@ -6907,7 +6913,7 @@
+@@ -6926,7 +6932,7 @@
+ 		hrtimer_cancel(&n->timer);
  }
- EXPORT_SYMBOL(__napi_schedule_irqoff);
  
 -bool napi_complete_done(struct napi_struct *n, int work_done)
 +bool __iram_hotpath napi_complete_done(struct napi_struct *n, int work_done)

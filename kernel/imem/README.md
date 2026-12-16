@@ -180,7 +180,7 @@ kept alive by `-u`) inserted in `obj-y` order ahead of chosen objects so that
 each zone of hot functions lands either on the previous release's colours or
 exactly on its own. Layouts live under `layouts/<KERNEL_VERSION>/`. The
 mechanism is dormant for the pinned releases: only `layouts/6.18.51/` exists,
-so 6.18.66 and 7.3.7 build unpadded. A layout holds:
+so 6.18.66 and 7.3.9 build unpadded. A layout holds:
 
 - `pads.patch` — the pad objects and their Makefile insertions; applied by
   `build_kernel.sh` after `patches-<line>/` to **production builds only**
