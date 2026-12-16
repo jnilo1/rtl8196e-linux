@@ -1,11 +1,14 @@
 #!/bin/bash
 # build_toolchain.sh — Build Lexra MIPS toolchain with crosstool-ng
 #
-# This script automates the complete toolchain build process including:
-#   - Patch deployment to ~/.crosstool-ng/
-#   - Toolchain compilation
+# Builds the toolchain with the crosstool-NG release the recipe pins
+# (toolchain/install_crosstool_ng.sh installs it): a first pass downloads the
+# source archives and verify_sources.sh checks them, a second pass builds
+# offline with the recipe's patches read in place. The recipe fingerprint is
+# recorded in the installed prefix.
 #
 # Output: ${PROJECT_ROOT}/x-tools/mips-lexra-linux-musl/
+# PROJECT_ROOT: the consumer's root when set, this repository's root otherwise.
 #
 # J. Nilo - November 2025
 
@@ -32,21 +35,28 @@ echo "Project root: ${PROJECT_ROOT}"
 echo "Toolchain will be installed to: ${TOOLCHAIN_PREFIX}"
 echo ""
 
-# Check if crosstool-ng is installed
+# The crosstool-NG release is part of the recipe (crosstool-ng.version).
+# install_crosstool_ng.sh puts it in x-tools/crosstool-ng-<version> by
+# default; that install is used first, then whatever ct-ng is on PATH.
+CT_NG_PIN="$(cat "${SCRIPT_DIR}/crosstool-ng.version")"
+CT_NG_DEFAULT="${PROJECT_ROOT}/x-tools/crosstool-ng-${CT_NG_PIN}/bin"
+if [ -x "${CT_NG_DEFAULT}/ct-ng" ]; then
+    export PATH="${CT_NG_DEFAULT}:${PATH}"
+fi
+
 if ! command -v ct-ng >/dev/null 2>&1; then
-    echo "ERROR: crosstool-ng not found in PATH"
-    echo ""
-    echo "Run install_deps.sh first to install all dependencies"
-    echo "including crosstool-ng."
-    echo ""
+    echo "ERROR: crosstool-NG ${CT_NG_PIN} not found" >&2
+    echo "  Install it with toolchain/install_crosstool_ng.sh (no root needed)." >&2
     exit 1
 fi
 
-echo "crosstool-ng found: $(ct-ng version | head -1)"
-# The crosstool-NG release is part of the recipe (crosstool-ng.version).
-CT_NG_PIN="$(cat "${SCRIPT_DIR}/crosstool-ng.version")"
-if ! ct-ng version | head -1 | grep -qF "version ${CT_NG_PIN}"; then
+# sed -n 1p, not head -1: it reads all of ct-ng's output, which would
+# otherwise die of SIGPIPE ("Broken pipe" from its make).
+CT_NG_BANNER="$(ct-ng version | sed -n 1p)"
+echo "crosstool-ng found: $(command -v ct-ng): ${CT_NG_BANNER}"
+if ! printf '%s\n' "$CT_NG_BANNER" | grep -qF "version ${CT_NG_PIN}"; then
     echo "ERROR: this recipe needs crosstool-NG ${CT_NG_PIN} (crosstool-ng.version)" >&2
+    echo "  Install it with toolchain/install_crosstool_ng.sh (no root needed)." >&2
     exit 1
 fi
 echo ""
@@ -87,8 +97,24 @@ if [ -d "$TOOLCHAIN_PREFIX" ]; then
 fi
 
 # Create temporary build directory (kept on failure for inspection)
+# A failed build leaves a partial prefix without a fingerprint, which the next
+# run would take for a toolchain built before fingerprinting and keep: move it
+# aside, so that rerunning after the fix rebuilds.
 BUILD_DIR=$(mktemp -d)
-cleanup() { [ $? -eq 0 ] && rm -rf "$BUILD_DIR" || echo "Build dir kept for inspection: $BUILD_DIR"; }
+cleanup() {
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        rm -rf "$BUILD_DIR"
+        return
+    fi
+    echo "Build dir kept for inspection: $BUILD_DIR"
+    if [ -d "$TOOLCHAIN_PREFIX" ] && [ ! -e "$TOOLCHAIN_PREFIX/.recipe-fingerprint" ]; then
+        FAILED_PREFIX="${TOOLCHAIN_PREFIX}.failed-$(date +%Y%m%d-%H%M%S)"
+        chmod -R u+w "$TOOLCHAIN_PREFIX"
+        mv "$TOOLCHAIN_PREFIX" "$FAILED_PREFIX"
+        echo "Incomplete toolchain moved to $FAILED_PREFIX"
+    fi
+}
 trap cleanup EXIT
 
 cd "$BUILD_DIR"

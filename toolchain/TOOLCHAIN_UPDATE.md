@@ -76,8 +76,8 @@ Do **not**:
 
 ## Repository areas to inspect first
 
-Start with the current toolchain implementation under the build environment chapter, especially:
-- the chapter `10-lexra-toolchain`
+Start with the current toolchain implementation in `toolchain/`, especially:
+- `README.md`, section "Toolchain"
 - the current `crosstool-NG` config
 - the current patch layout
 - the current build scripts
@@ -270,7 +270,7 @@ hashes. A version change touches all of it in one commit:
 | `crosstool-ng.config` | `CT_BINUTILS_VERSION`, `CT_GCC_VERSION`, `CT_MUSL_VERSION` (and `CT_LINUX_VERSION` for the headers), **by hand** |
 | `sources.sha512` | the SHA-512 of each new archive, copied from the `sha512sums` of Alpine edge `main/<package>/APKBUILD` (kernel headers: from kernel.org's `sha256sums.asc`, then the SHA-512 of the archive that matches it) |
 | `patches/<package>/<version>/` | Alpine's patches renumbered `0NN-alpine-*`, then the regenerated Lexra patch last (`600-` binutils, `900-` musl, `970-` gcc) |
-| `crosstool-ng.version`, `crosstool-ng.sha256` | only when moving to another crosstool-NG release (digest of the release tarball, cross-checked against the GitHub release asset and the upstream `.sha512`) |
+| `crosstool-ng.version`, `crosstool-ng.sha256` | only when moving to another crosstool-NG release (digest of the release tarball, cross-checked against the GitHub release asset and the upstream `.sha512`); `install_crosstool_ng.sh` installs the release they name |
 
 Never let crosstool-NG rewrite `crosstool-ng.config` (`ct-ng menuconfig`,
 `oldconfig`, `olddefconfig`). The "local patches only" choice

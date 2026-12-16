@@ -45,7 +45,9 @@ crosstool-NG is only the orchestrator: it downloads the archives, applies the
 patches, builds the cross toolchain in the right order (binutils, a first GCC,
 musl, the final GCC) and installs it as `x-tools/mips-lexra-linux-musl/`. Its
 own bundled patches are not used (`CT_PATCH_ORDER="local"`), and its release is
-pinned (`crosstool-ng.version`, tarball checked against `crosstool-ng.sha256`).
+pinned (`crosstool-ng.version`, tarball checked against `crosstool-ng.sha256`):
+`toolchain/install_crosstool_ng.sh` installs that release, without root, into
+`x-tools/crosstool-ng-<version>/`, where `build_toolchain.sh` looks first.
 The versions in `crosstool-ng.config` are set by hand to Alpine's, which are
 not always in crosstool-NG's own tables.
 
@@ -72,10 +74,28 @@ and resets the versions to the ones it knows. Edit the file by hand; when the
 versions change, update `sources.sha512` and the patch directories with them.
 `toolchain/TOOLCHAIN_UPDATE.md` describes how a rebase on Alpine is done.
 
+## Host requirements
+
+A Linux host (checked on x86-64). On Debian or Ubuntu, crosstool-NG, the
+toolchain build and the kernel build need:
+
+```bash
+sudo apt-get install build-essential bison flex gawk texinfo help2man libtool-bin \
+    autoconf automake pkg-config libncurses-dev python3 unzip file patch bzip2 \
+    xz-utils wget curl ca-certificates rsync bc libssl-dev libelf-dev
+```
+
+This list is checked by building crosstool-NG, the toolchain and the default
+kernel line in a fresh `ubuntu:22.04` container with only these packages
+(`--no-install-recommends`), as an unprivileged user. crosstool-NG refuses to
+build as root. Nothing in this repository installs host packages; a firmware's
+own setup script may.
+
 ## Building
 
 ```bash
-toolchain/build_toolchain.sh          # installs x-tools/mips-lexra-linux-musl (crosstool-NG 1.29.0 on PATH)
+toolchain/install_crosstool_ng.sh     # crosstool-NG 1.29.0 into x-tools/crosstool-ng-1.29.0 (no root)
+toolchain/build_toolchain.sh          # installs x-tools/mips-lexra-linux-musl
 kernel/build_kernel.sh                # default line, board lidl, reference config
 KERNEL=7.3 BOARD=sengled-e39-g8c kernel/build_kernel.sh
 kernel/lint_patches.sh                # check the patch set against a pristine tree
