@@ -1,0 +1,22 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# build_qemu.sh — qemu-system-mips with the rtl8196e machine, into
+# tests/qemu/qemu-src/build/ (or QEMU_SRC): QEMU v11.1.4 plus the patches in
+# tests/qemu/qemu/, applied in name order. Linux or macOS; it installs nothing
+# (README.md lists the host packages).
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+SRC=${QEMU_SRC:-$HERE/qemu-src}
+TAG=v11.1.4
+if [ ! -d "$SRC/.git" ]; then
+  git clone -q --depth 1 -b $TAG https://gitlab.com/qemu-project/qemu.git "$SRC"
+  git -C "$SRC" -c user.name=build -c user.email=build@localhost am -q "$HERE"/qemu/*.patch
+fi
+cd "$SRC"
+[ -f build/build.ninja ] || ./configure --target-list=mips-softmmu --enable-slirp --disable-docs \
+  --disable-werror --disable-cocoa --disable-sdl --disable-gtk --disable-vnc --disable-tools \
+  --disable-guest-agent >/dev/null
+jobs=$( (nproc || sysctl -n hw.ncpu) 2>/dev/null)
+make -C build -j"$jobs" qemu-system-mips >/dev/null
+echo "built $SRC/build/qemu-system-mips"

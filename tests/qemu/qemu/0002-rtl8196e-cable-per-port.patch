@@ -1,0 +1,311 @@
+From 7850eab7faacbdd2786d85f3f7f640a55b798661 Mon Sep 17 00:00:00 2001
+From: emu <emu@localhost>
+Date: Sat, 12 Dec 2026 23:25:05 +0400
+Subject: [PATCH] hw/mips/rtl8196e: a cable per switch port (pN=NETDEV)
+
+---
+ hw/mips/rtl8196e.c         |  26 ++++++++-
+ hw/mips/rtl8196e_nic.c     | 105 ++++++++++++++++++++++++++++++-------
+ include/hw/mips/rtl8196e.h |   3 +-
+ 3 files changed, 113 insertions(+), 21 deletions(-)
+
+diff --git a/hw/mips/rtl8196e.c b/hw/mips/rtl8196e.c
+index 6fc5143..2032594 100644
+--- a/hw/mips/rtl8196e.c
++++ b/hw/mips/rtl8196e.c
+@@ -2,7 +2,7 @@
+  * Realtek RTL8196E SoC (TOTOLINK N302R Plus): boots the real 4 MiB SPI NOR
+  * image from the reset vector through the stock bootloader.
+  *
+- *   -M rtl8196e,flash=FILE[,jedec=0xc22016][,lanport=4]
++ *   -M rtl8196e,flash=FILE[,jedec=0xc22016][,lanport=4][,p0=NETDEV]..[,p4=NETDEV]
+  *
+  * Register-level sources: jnilo1/rtl8196e-gateway (6.18 drivers, DTS and the
+  * reworked btcode) and the Realtek SDK 3.4.9.3 (2.6.30 BSP), plus the stock
+@@ -39,6 +39,7 @@ static char *rtl_flash_path;
+ static uint32_t rtl_jedec = 0xc22016;   /* MX25L3205D-class 4 MiB part */
+ static bool rtl_wdt_fired;
+ static uint32_t rtl_lanport = 4;
++static char *rtl_cable[5];              /* pN=ID: -netdev ID is a cable in switch port N */
+ static uint32_t rtl_gpio_in = 0xffffffff;  /* PABCD input levels (A5 = reset button, active low) */
+ static FILE *rtl_gpio_trace;
+ 
+@@ -795,7 +796,7 @@ static void rtl8196e_init(MachineState *machine)
+     gpio->on_read = gpio_read;
+     gpio->on_write = gpio_write;
+ 
+-    rtl8196e_nic_init(sys, intc->in[15], rtl_lanport);
++    rtl8196e_nic_init(sys, intc->in[15], rtl_lanport, rtl_cable);
+ }
+ 
+ static char *rtl_get_flash(Object *obj, Error **errp)
+@@ -856,6 +857,22 @@ static void rtl_set_gpio_trace(Object *obj, const char *v, Error **errp)
+     }
+ }
+ 
++static char *rtl_get_cable(Object *obj, Error **errp, int p)
++{
++    return g_strdup(rtl_cable[p]);
++}
++
++static void rtl_set_cable(Object *obj, const char *v, Error **errp, int p)
++{
++    g_free(rtl_cable[p]);
++    rtl_cable[p] = g_strdup(v);
++}
++
++#define RTL_CABLE(n) \
++    static char *rtl_get_p##n(Object *o, Error **e) { return rtl_get_cable(o, e, n); } \
++    static void rtl_set_p##n(Object *o, const char *v, Error **e) { rtl_set_cable(o, v, e, n); }
++RTL_CABLE(0) RTL_CABLE(1) RTL_CABLE(2) RTL_CABLE(3) RTL_CABLE(4)
++
+ static void rtl8196e_machine_init(MachineClass *mc)
+ {
+     mc->desc = "Realtek RTL8196E (TOTOLINK N302R Plus)";
+@@ -869,6 +886,11 @@ static void rtl8196e_machine_init(MachineClass *mc)
+                                   rtl_set_jedec);
+     object_class_property_add_str(OBJECT_CLASS(mc), "lanport",
+                                   rtl_get_lanport, rtl_set_lanport);
++    object_class_property_add_str(OBJECT_CLASS(mc), "p0", rtl_get_p0, rtl_set_p0);
++    object_class_property_add_str(OBJECT_CLASS(mc), "p1", rtl_get_p1, rtl_set_p1);
++    object_class_property_add_str(OBJECT_CLASS(mc), "p2", rtl_get_p2, rtl_set_p2);
++    object_class_property_add_str(OBJECT_CLASS(mc), "p3", rtl_get_p3, rtl_set_p3);
++    object_class_property_add_str(OBJECT_CLASS(mc), "p4", rtl_get_p4, rtl_set_p4);
+     object_class_property_add_str(OBJECT_CLASS(mc), "gpio-in",
+                                   rtl_get_gpio_in, rtl_set_gpio_in);
+     object_class_property_add_str(OBJECT_CLASS(mc), "gpio-trace",
+diff --git a/hw/mips/rtl8196e_nic.c b/hw/mips/rtl8196e_nic.c
+index 955cea2..9aa8054 100644
+--- a/hw/mips/rtl8196e_nic.c
++++ b/hw/mips/rtl8196e_nic.c
+@@ -8,16 +8,19 @@
+  *   on MDIO, and port status with only the host port linked.
+  * - ASIC tables (0x1b000000): plain memory; SWTACR writes TCR0..7 into it.
+  *
+- * Not modelled: L2/VLAN forwarding, the other four ports, hardware NAT.
+- * A frame the CPU sends reaches the host link if its portlist includes the
+- * host port or it asks for an ASIC lookup; every frame from the
+- * host arrives on the host port (machine property lanport, default 4, a LAN
+- * port in the stock VLAN map) tagged with that port's PVID.
++ * Not modelled: L2/VLAN forwarding, hardware NAT, ports without a cable.
++ * The -nic cable sits in machine property lanport (default 4, a LAN port in
++ * the stock VLAN map); pN=ID puts the -netdev ID in port N as another cable
++ * (p0 is the stock WAN jack). A frame the CPU sends reaches every cable whose
++ * port its portlist includes; an ASIC lookup (HWLOOKUP) reaches the lanport
++ * cable only. A frame from a cable arrives with ph_portlist = its port and
++ * that port's PVID.
+  *
+  * SPDX-License-Identifier: GPL-2.0-or-later
+  */
+ #include "qemu/osdep.h"
+ #include "qemu/log.h"
++#include "qemu/error-report.h"
+ #include "qapi/error.h"
+ #include "hw/core/sysbus.h"
+ #include "hw/core/qdev-properties.h"
+@@ -52,8 +55,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(RtlNic, RTL8196E_NIC)
+ struct RtlNic {
+     SysBusDevice parent;
+     MemoryRegion cpu, sw, tbl;
+-    NICState *nic;
+-    NICConf conf;
++    NICState *nic, *cable[5];
++    NICConf conf, cconf[5];
+     qemu_irq irq;
+     uint32_t cpuregs[0x40];
+     uint32_t sw_regs[SW_SIZE / 4];
+@@ -62,6 +65,23 @@ struct RtlNic {
+     uint32_t port;
+ };
+ 
++static void nic_flush_all(RtlNic *s)
++{
++    int p;
++
++    qemu_flush_queued_packets(qemu_get_queue(s->nic));
++    for (p = 0; p < 5; p++) {
++        if (s->cable[p]) {
++            qemu_flush_queued_packets(qemu_get_queue(s->cable[p]));
++        }
++    }
++}
++
++static bool port_cabled(RtlNic *s, uint32_t p)
++{
++    return p == s->port || (p < 5 && s->cable[p]);
++}
++
+ static uint32_t phys(uint32_t va)
+ {
+     return va & 0x1fffffff;
+@@ -152,6 +172,12 @@ static void nic_tx(RtlNic *s)
+                           (portlist & 0xff & (1u << s->port)))) {
+             qemu_send_packet(qemu_get_queue(s->nic), frame, len);
+         }
++        for (int p = 0; p < 5; p++) {
++            if (len >= 14 && s->cable[p] && !(portlist & 0x200000) &&
++                (portlist & 0xff & (1u << p))) {
++                qemu_send_packet(qemu_get_queue(s->cable[p]), frame, len);
++            }
++        }
+         wr32(base + 4 * s->tx_idx, ent & ~DESC_OWN);
+         s->tx_idx = (ent & DESC_WRAP) ? 0 : s->tx_idx + 1;
+         s->cpuregs[CPUIISR / 4] |= IP_TX_DONE0;
+@@ -159,11 +185,24 @@ static void nic_tx(RtlNic *s)
+     nic_update_irq(s);
+ }
+ 
+-static uint16_t host_pvid(RtlNic *s)
++static uint16_t port_pvid(RtlNic *s, uint32_t port)
+ {
+-    uint32_t r = s->sw_regs[(0x4a08 + 4 * (s->port / 2)) / 4];
++    uint32_t r = s->sw_regs[(0x4a08 + 4 * (port / 2)) / 4];
+ 
+-    return (s->port & 1) ? (r >> 16) & 0xfff : r & 0xfff;
++    return (port & 1) ? (r >> 16) & 0xfff : r & 0xfff;
++}
++
++static uint32_t nc_port(RtlNic *s, NetClientState *nc)
++{
++    NICState *n = qemu_get_nic(nc);
++    int p;
++
++    for (p = 0; p < 5; p++) {
++        if (n == s->cable[p]) {
++            return p;
++        }
++    }
++    return s->port;
+ }
+ 
+ static bool nic_can_receive(NetClientState *nc)
+@@ -182,6 +221,7 @@ static ssize_t nic_receive(NetClientState *nc, const uint8_t *buf,
+     uint32_t pent, ment, ph, mb, data;
+     uint8_t frame[1600];
+     size_t len = MIN(size, sizeof(frame) - 4);
++    uint32_t port = nc_port(s, nc);
+ 
+     if (!nic_can_receive(nc)) {
+         return size;
+@@ -223,8 +263,8 @@ static ssize_t nic_receive(NetClientState *nc, const uint8_t *buf,
+     wr16(ph + 12, 0x1000 | 0x0003 |
+          (!memcmp(buf, "\xff\xff\xff\xff\xff\xff", 6) ? 0x0100 :
+           (buf[0] & 1) ? 0x0080 : 0));
+-    wr8(ph + 15, s->port);              /* ph_portlist: source port */
+-    wr16(ph + 16, host_pvid(s));
++    wr8(ph + 15, port);                 /* ph_portlist: source port */
++    wr16(ph + 16, port_pvid(s, port));
+     wr16(ph + 18, 0);
+ 
+     wr32(pr + 4 * s->rx_idx, pent & ~DESC_OWN);
+@@ -268,7 +308,7 @@ static void cpu_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+         nic_tx(s);
+     }
+     if (addr == CPUICR && (val & RXCMD)) {
+-        qemu_flush_queued_packets(qemu_get_queue(s->nic));
++        nic_flush_all(s);
+     }
+     nic_update_irq(s);
+ }
+@@ -289,11 +329,11 @@ static void phy_reset(RtlNic *s)
+ 
+         memset(s->phy[p], 0, sizeof(s->phy[p]));
+         r[0] = 0x3100;                      /* AN enabled, 100M, full */
+-        r[1] = 0x7809 | (p == s->port ? 0x0024 : 0);
++        r[1] = 0x7809 | (port_cabled(s, p) ? 0x0024 : 0);
+         r[2] = 0x001c;                      /* Realtek OUI */
+         r[3] = 0xc800;
+         r[4] = 0x01e1;
+-        r[5] = p == s->port ? 0xc5e1 : 0;
++        r[5] = port_cabled(s, p) ? 0xc5e1 : 0;
+     }
+ }
+ 
+@@ -316,7 +356,7 @@ static uint64_t sw_read(void *opaque, hwaddr addr, unsigned size)
+         v = 0;
+         break;
+     case 0x4128 ... 0x413c:                 /* PSRP0..: port status */
+-        v = ((addr - 0x4128) / 4 == s->port) ? 0x1b : 0;
++        v = port_cabled(s, (addr - 0x4128) / 4) ? 0x1b : 0;
+         break;
+     }
+     if (size == 4) {
+@@ -363,7 +403,7 @@ static void sw_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+     case 0x4204:                            /* SIRR: TRXRDY restarts rings */
+         if ((v & 1) && !(old & 1)) {
+             nic_reset_rings(s);
+-            qemu_flush_queued_packets(qemu_get_queue(s->nic));
++            nic_flush_all(s);
+         }
+         break;
+     case 0x4d00:                            /* SWTACR: commit TCR0..7 */
+@@ -421,11 +461,27 @@ static void nic_realize(DeviceState *dev, Error **errp)
+     qemu_macaddr_default_if_unset(&s->conf.macaddr);
+     s->nic = qemu_new_nic(&nic_info, &s->conf, object_get_typename(OBJECT(s)),
+                           dev->id, &dev->mem_reentrancy_guard, s);
++    for (int p = 0; p < 5; p++) {
++        if (s->cconf[p].peers.ncs[0]) {
++            if (p == s->port) {
++                error_setg(errp, "rtl8196e: port %d already has the -nic cable", p);
++                return;
++            }
++            qemu_macaddr_default_if_unset(&s->cconf[p].macaddr);
++            s->cable[p] = qemu_new_nic(&nic_info, &s->cconf[p], object_get_typename(OBJECT(s)),
++                                       dev->id, &dev->mem_reentrancy_guard, s);
++        }
++    }
+ }
+ 
+ static const Property nic_props[] = {
+     DEFINE_NIC_PROPERTIES(RtlNic, conf),
+     DEFINE_PROP_UINT32("port", RtlNic, port, 4),
++    DEFINE_PROP_NETDEV("p0", RtlNic, cconf[0].peers),
++    DEFINE_PROP_NETDEV("p1", RtlNic, cconf[1].peers),
++    DEFINE_PROP_NETDEV("p2", RtlNic, cconf[2].peers),
++    DEFINE_PROP_NETDEV("p3", RtlNic, cconf[3].peers),
++    DEFINE_PROP_NETDEV("p4", RtlNic, cconf[4].peers),
+ };
+ 
+ static void nic_class_init(ObjectClass *oc, const void *data)
+@@ -451,11 +507,24 @@ static void nic_register(void)
+ }
+ type_init(nic_register)
+ 
+-void rtl8196e_nic_init(MemoryRegion *sys, qemu_irq irq, int port)
++void rtl8196e_nic_init(MemoryRegion *sys, qemu_irq irq, int port,
++                       char *const cables[5])
+ {
+     DeviceState *dev = qdev_new(TYPE_RTL8196E_NIC);
+ 
+     qdev_prop_set_uint32(dev, "port", port);
++    for (int p = 0; p < 5; p++) {
++        if (cables[p]) {
++            NetClientState *nc = qemu_find_netdev(cables[p]);
++            char name[4] = { 'p', '0' + p, 0 };
++
++            if (!nc) {
++                error_report("rtl8196e: no -netdev with id=%s for p%d", cables[p], p);
++                exit(1);
++            }
++            qdev_prop_set_netdev(dev, name, nc);
++        }
++    }
+     SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+ 
+     qemu_configure_nic_device(dev, true, NULL);
+diff --git a/include/hw/mips/rtl8196e.h b/include/hw/mips/rtl8196e.h
+index 9b30a6c..8043250 100644
+--- a/include/hw/mips/rtl8196e.h
++++ b/include/hw/mips/rtl8196e.h
+@@ -9,6 +9,7 @@
+ #include "system/memory.h"
+ #include "hw/core/irq.h"
+ 
+-void rtl8196e_nic_init(MemoryRegion *sys, qemu_irq irq, int port);
++void rtl8196e_nic_init(MemoryRegion *sys, qemu_irq irq, int port,
++                       char *const cables[5]);
+ 
+ #endif
+-- 
+2.54.0 (Apple Git-157)
+

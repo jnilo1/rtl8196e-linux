@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: emu <emu@localhost>
+Date: Mon, 14 Dec 2026 20:30:00 +0400
+Subject: [PATCH] target/mips/lexra: take an interrupt that is pending when IEc
+ is set
+
+mtc0 Status and rfe end their TB with lookup_and_goto_ptr, which does not
+return to cpu_handle_interrupt. An interrupt raised while IEc was clear
+spends its kick on a check that cannot take it; the idle loop (sleep with
+interrupts off, then mtc0 IEc=1) then wakes, enables and sleeps again
+without ever taking it. Leave the TB loop when IEc goes up with a hard
+interrupt pending, as DISAS_EXIT does for mtc0 Status on other MIPS.
+---
+ target/mips/tcg/system/lexra_helper.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/target/mips/tcg/system/lexra_helper.c b/target/mips/tcg/system/lexra_helper.c
+--- a/target/mips/tcg/system/lexra_helper.c
++++ b/target/mips/tcg/system/lexra_helper.c
+@@ -35,6 +35,15 @@ void lexra_sync_status(CPUMIPSState *env)
+     env->CP0_Status = (s & LX_ST_MIRROR) | (s & 1) |
+                       ((s & 2) ? (MIPS_HFLAG_UM << CP0St_KSU) : 0);
+     compute_hflags(env);
++    /*
++     * mtc0 Status and rfe end their TB with a goto_ptr that skips the
++     * pending-interrupt check, and the kick for an interrupt that rose while
++     * IEc was clear is already spent: leave the TB loop so it is taken now.
++     */
++    if ((s & 1) && cpu_test_interrupt(env_cpu(env), CPU_INTERRUPT_HARD) &&
++        cpu_mips_hw_interrupts_pending(env)) {
++        cpu_exit(env_cpu(env));
++    }
+ }
+
+ void lexra_update_irq(CPUMIPSState *env)
+--
+2.54.0
+

@@ -1,0 +1,2 @@
+# Patches keep their blank context lines and the git signature
+qemu/*.patch -whitespace
