@@ -85,9 +85,29 @@ audit history in `AUDIT.md`, per-release throughput in rtl8196e-gateway's `PERFO
     It applies to the lowest member port only; the other member ports
     use their port number as their MDIO address.
   - `link-poll-ms` — link status polling interval (also on parent node)
-- Additional interface nodes are silently ignored (the first child
-  with `reg = <0>` wins; a warning is emitted only when no
-  `interface@0` node is found at all).
+- With `CONFIG_RTL8196E_ETH_MULTI_IFACE=y` (default `n`), an optional
+  `interface@1` (`reg = <1>`, same properties) adds a second netdev, for
+  example a router's WAN jack. Its `member-ports` and `vlan-id` must
+  differ from `interface@0`'s; it uses FID 1 and its own NETIF entry,
+  shares eth0's rings, NAPI and TX queue (frames carry its VID as a
+  hwaccel tag), and RX picks it by source port. Opening it opens eth0.
+  Without the option, `interface@1` is ignored and the RX/TX paths have
+  no per-packet demux.
+  - eth0 then advertises `NETIF_F_HW_VLAN_CTAG_TX`. A frame from an
+    8021q device on eth0 (`eth0.X`) gets its tag pushed back into the
+    frame and leaves on eth0's ports, as without `interface@1`; a VID
+    equal to `interface@1`'s goes to its ports instead, so do not
+    create `eth0.<that VID>`.
+  - RX frames dropped before the source-port demux (descriptor errors,
+    allocation failures) are counted on eth0, whichever port they came
+    in on.
+  - eth0's RX and TX counters cover both interfaces. eth1 counts only its own traffic.
+  - Taking eth0 down leaves an active eth1 administratively up without carrier.
+    Frames sent through eth1 are dropped until eth0 comes back up.
+  - Take eth0 down before changing eth1's MTU or MAC address. For a MAC
+    change, take eth1 down too. The next eth0 open programs NETIF entry 1.
+- Further interface nodes are ignored; a warning is emitted only when
+  no `interface@0` node is found.
 - The `realtek,syscon` phandle is mandatory: probe defers on
   `-EPROBE_DEFER` and fails on any other lookup error (ETHDRV-001).
 - `lan-led-gpios` on the parent Ethernet node identifies the active-low shared

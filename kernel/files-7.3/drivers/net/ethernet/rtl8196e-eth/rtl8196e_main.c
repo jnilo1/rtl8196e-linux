@@ -10,6 +10,7 @@
 #include <linux/platform_device.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
+#include <linux/if_vlan.h>
 #include <linux/of.h>
 #include <linux/string.h>
 #include <linux/interrupt.h>
@@ -214,7 +215,48 @@ struct rtl8196e_priv {
 		u64_stats_t tx_bytes;
 		struct u64_stats_sync syncp;
 	} stats64;
+#ifdef CONFIG_RTL8196E_ETH_MULTI_IFACE
+	/*
+	 * interface@1 (e.g. a router's WAN jack). It shares eth0's rings, NAPI and
+	 * TX queue: its xmit hands the frame to eth0 with a hwaccel tag of its
+	 * VID, and RX picks it by source port. NULL without interface@1.
+	 */
+	struct net_device *wan_ndev;
+	struct rtl8196e_dt_iface wan_iface;
+#endif
 };
+
+#ifdef CONFIG_RTL8196E_ETH_MULTI_IFACE
+static inline struct net_device *rtl8196e_wan(struct rtl8196e_priv *priv)
+{
+	return priv->wan_ndev;
+}
+
+static inline u16 rtl8196e_wan_ports(struct rtl8196e_priv *priv)
+{
+	return priv->wan_ndev ? priv->wan_iface.member_ports : 0;
+}
+
+static inline struct rtl8196e_dt_iface *rtl8196e_wan_iface(struct rtl8196e_priv *priv)
+{
+	return &priv->wan_iface;
+}
+#else
+static inline struct net_device *rtl8196e_wan(struct rtl8196e_priv *priv)
+{
+	return NULL;
+}
+
+static inline u16 rtl8196e_wan_ports(struct rtl8196e_priv *priv)
+{
+	return 0;
+}
+
+static inline struct rtl8196e_dt_iface *rtl8196e_wan_iface(struct rtl8196e_priv *priv)
+{
+	return NULL;
+}
+#endif
 
 /*
  * Program the front-panel LAN LED for @mode.
@@ -449,13 +491,38 @@ static bool rtl8196e_link_any(struct rtl8196e_priv *priv)
 /* First member port whose switch-core PHY interface is disabled, or -1. */
 static int rtl8196e_phyif_lost_port(struct rtl8196e_priv *priv)
 {
+	u16 ports = priv->portmask | rtl8196e_wan_ports(priv);
 	int port;
 
 	for (port = 0; port < RTL8196E_NUM_PHY_PORTS; port++)
-		if ((priv->portmask & BIT(port)) &&
+		if ((ports & BIT(port)) &&
 		    !(rtl8196e_readl(PCRP0 + (port << 2)) & EnablePHYIf))
 			return port;
 	return -1;
+}
+
+/* interface@1 has carrier while it and eth0 are up and one of its ports has link. */
+static void rtl8196e_wan_update_carrier(struct rtl8196e_priv *priv)
+{
+	struct net_device *wan = rtl8196e_wan(priv);
+	u16 ports = rtl8196e_wan_ports(priv);
+	int port;
+
+	if (!wan)
+		return;
+	if (netif_running(priv->ndev) && netif_running(wan))
+		for (port = 0; port < 5; port++)
+			if ((ports & BIT(port)) && rtl8196e_hw_link_up(&priv->hw, port)) {
+				netif_carrier_on(wan);
+				return;
+			}
+	netif_carrier_off(wan);
+}
+
+static void rtl8196e_wan_carrier_off(struct rtl8196e_priv *priv)
+{
+	if (rtl8196e_wan(priv))
+		netif_carrier_off(rtl8196e_wan(priv));
 }
 
 /* Periodic link poll timer: update carrier state and reschedule. */
@@ -469,12 +536,15 @@ static void rtl8196e_link_timer_fn(struct timer_list *t)
 
 	if (unlikely(READ_ONCE(priv->swcore_recovery_failed))) {
 		netif_carrier_off(priv->ndev);
+		rtl8196e_wan_carrier_off(priv);
 	} else {
 		link = rtl8196e_link_any(priv);
 		if (link)
 			netif_carrier_on(priv->ndev);
 		else
 			netif_carrier_off(priv->ndev);
+		if (IS_ENABLED(CONFIG_RTL8196E_ETH_MULTI_IFACE))
+			rtl8196e_wan_update_carrier(priv);
 	}
 
 	if (priv->link_poll_ms)
@@ -636,6 +706,23 @@ rearm:
 }
 
 /*
+ * Static toCPU entry for @mac and the broadcast entry in FID @fid, in way @fid
+ * of their rows so that the LAN and WAN entries never evict each other.
+ */
+static int rtl8196e_l2_to_cpu(struct rtl8196e_priv *priv, const u8 *mac, u8 fid, u16 ports)
+{
+	int ret;
+
+	ret = rtl8196e_hw_l2_add_cpu_entry(&priv->hw, mac, fid, fid, 0);
+	if (ret)
+		return ret;
+	ret = rtl8196e_hw_l2_add_bcast_entry(&priv->hw, fid, fid, ports | rtl8196e_cpu_port_mask);
+	if (ret)
+		netdev_warn(priv->ndev, "L2 broadcast entry failed (%d)\n", ret);
+	return rtl8196e_hw_l2_check_cpu_entry(&priv->hw, mac, fid, fid);
+}
+
+/*
  * Reprogram the volatile per-open switch state and start the core: ring
  * bases, PHY, VLAN/NETIF/L2 entries, then rtl8196e_hw_start(). Shared by
  * open() and the deep-reset worker. Does NOT touch NAPI,
@@ -646,6 +733,9 @@ rearm:
 static int rtl8196e_hw_reprogram(struct rtl8196e_priv *priv)
 {
 	struct net_device *ndev = priv->ndev;
+	struct net_device *wan = rtl8196e_wan(priv);
+	struct rtl8196e_dt_iface *wan_iface = rtl8196e_wan_iface(priv);
+	u16 wan_ports = rtl8196e_wan_ports(priv);
 	int ret, port;
 
 	rtl8196e_hw_set_rx_rings(&priv->hw,
@@ -655,49 +745,47 @@ static int rtl8196e_hw_reprogram(struct rtl8196e_priv *priv)
 	for (port = 0; port < RTL8196E_NUM_PHY_PORTS; port++) {
 		int phy = port == priv->phy_port ? priv->phy_id : port;
 
-		if (!(priv->portmask & BIT(port)))
+		if (!((priv->portmask | wan_ports) & BIT(port)))
 			continue;
 		ret = rtl8196e_hw_init_phy(&priv->hw, port, phy);
 		if (ret)
 			return ret;
 	}
-	ret = rtl8196e_hw_vlan_setup(&priv->hw, priv->vlan_id, 0,
+	ret = rtl8196e_hw_vlan_setup(&priv->hw, 0, priv->vlan_id, 0,
 				     priv->portmask | rtl8196e_cpu_port_mask,
-				     priv->iface.untag_ports);
+				     priv->iface.untag_ports,
+				     priv->portmask | rtl8196e_cpu_port_mask);
+	if (!ret && wan)
+		ret = rtl8196e_hw_vlan_setup(&priv->hw, 1, wan_iface->vlan_id, 1,
+					     wan_ports | rtl8196e_cpu_port_mask,
+					     wan_iface->untag_ports, wan_ports);
 	if (ret) {
 		netdev_err(ndev, "VLAN setup failed (%d)\n", ret);
 		return ret;
 	}
-	ret = rtl8196e_hw_netif_setup(&priv->hw, ndev->dev_addr,
+	ret = rtl8196e_hw_netif_setup(&priv->hw, 0, ndev->dev_addr,
 				      priv->vlan_id, ndev->mtu,
 				      priv->portmask | rtl8196e_cpu_port_mask);
+	if (!ret && wan)
+		ret = rtl8196e_hw_netif_setup(&priv->hw, 1, wan->dev_addr,
+					      wan_iface->vlan_id, wan->mtu, wan_ports);
 	if (ret) {
 		netdev_err(ndev, "NETIF setup failed (%d)\n", ret);
 		return ret;
 	}
 	rtl8196e_hw_l2_setup(&priv->hw);
-	ret = rtl8196e_hw_l2_add_cpu_entry(&priv->hw, ndev->dev_addr, 0, 0);
+	ret = rtl8196e_l2_to_cpu(priv, ndev->dev_addr, 0, priv->portmask);
+	if (!ret && wan)
+		ret = rtl8196e_l2_to_cpu(priv, wan->dev_addr, 1, wan_ports);
 	if (ret) {
 		priv->l2_check_last = ret;
 		priv->l2_check_fail++;
 		netdev_warn(ndev, "L2 toCPU entry failed (%d), enabling trap fallback\n", ret);
 		rtl8196e_hw_l2_trap_enable(&priv->hw);
 	} else {
-		ret = rtl8196e_hw_l2_add_bcast_entry(&priv->hw, 0,
-						     priv->portmask | rtl8196e_cpu_port_mask);
-		if (ret)
-			netdev_warn(ndev, "L2 broadcast entry failed (%d)\n", ret);
-		ret = rtl8196e_hw_l2_check_cpu_entry(&priv->hw, ndev->dev_addr, 0);
-		if (ret) {
-			priv->l2_check_last = ret;
-			priv->l2_check_fail++;
-			netdev_warn(ndev, "L2 toCPU entry verify failed (%d), enabling trap fallback\n", ret);
-			rtl8196e_hw_l2_trap_enable(&priv->hw);
-		} else {
-			priv->l2_check_last = 0;
-			priv->l2_check_ok++;
-			netdev_dbg(ndev, "L2 toCPU entry verified\n");
-		}
+		priv->l2_check_last = 0;
+		priv->l2_check_ok++;
+		netdev_dbg(ndev, "L2 toCPU entry verified\n");
 	}
 	rtl8196e_hw_start(&priv->hw);
 
@@ -736,6 +824,7 @@ static int rtl8196e_open(struct net_device *ndev)
 		netif_carrier_on(ndev);
 	else
 		netif_carrier_off(ndev);
+	rtl8196e_wan_update_carrier(priv);
 	if (priv->link_poll_ms)
 		mod_timer(&priv->link_timer, jiffies + msecs_to_jiffies(priv->link_poll_ms));
 
@@ -809,8 +898,25 @@ static int rtl8196e_stop(struct net_device *ndev)
 	WRITE_ONCE(priv->swcore_recovery_failed, false);
 	priv->swcore_retry_count = 0;
 	netif_carrier_off(ndev);
+	rtl8196e_wan_carrier_off(priv);
 
 	return 0;
+}
+
+/* A frame still tagged here comes from rtl8196e_wan_xmit: send it on interface@1. */
+static inline bool rtl8196e_tx_wan(struct sk_buff *skb)
+{
+	return IS_ENABLED(CONFIG_RTL8196E_ETH_MULTI_IFACE) && skb_vlan_tag_present(skb);
+}
+
+static inline u16 rtl8196e_tx_vid(struct rtl8196e_priv *priv, struct sk_buff *skb)
+{
+	return rtl8196e_tx_wan(skb) ? rtl8196e_wan_iface(priv)->vlan_id : priv->vlan_id;
+}
+
+static inline u16 rtl8196e_tx_ports(struct rtl8196e_priv *priv, struct sk_buff *skb)
+{
+	return rtl8196e_tx_wan(skb) ? rtl8196e_wan_ports(priv) : priv->portmask;
 }
 
 /* Transmit a packet: linearize if needed, flush data cache, submit to TX ring. */
@@ -821,7 +927,23 @@ static netdev_tx_t rtl8196e_start_xmit(struct sk_buff *skb, struct net_device *n
 	int ret;
 	int free_count;
 
-	if (unlikely(!priv->ring || !priv->portmask)) {
+	/*
+	 * A tag other than interface@1's comes from an 8021q device on eth0
+	 * (eth0.X): put it back into the frame and send it on eth0's ports, as
+	 * a configuration without interface@1 does.
+	 */
+#ifdef CONFIG_RTL8196E_ETH_MULTI_IFACE
+	if (unlikely(skb_vlan_tag_present(skb)) &&
+	    skb_vlan_tag_get_id(skb) != rtl8196e_wan_iface(priv)->vlan_id) {
+		skb = __vlan_hwaccel_push_inside(skb);
+		if (!skb) {
+			ndev->stats.tx_dropped++;
+			return NETDEV_TX_OK;
+		}
+	}
+#endif
+
+	if (unlikely(!priv->ring || !rtl8196e_tx_ports(priv, skb))) {
 		dev_kfree_skb_any(skb);
 		ndev->stats.tx_dropped++;
 		return NETDEV_TX_OK;
@@ -872,7 +994,8 @@ static netdev_tx_t rtl8196e_start_xmit(struct sk_buff *skb, struct net_device *n
 	dma_cache_wback_inv((unsigned long)skb->data, skb->len);
 
 	ret = rtl8196e_ring_tx_submit(priv->ring, skb, skb->data, skb->len,
-					     priv->vlan_id, priv->portmask,
+					     rtl8196e_tx_vid(priv, skb),
+					     rtl8196e_tx_ports(priv, skb),
 					     &was_empty);
 
 	if (unlikely(ret < 0)) {
@@ -885,7 +1008,8 @@ static netdev_tx_t rtl8196e_start_xmit(struct sk_buff *skb, struct net_device *n
 		if (pkts)
 			netdev_completed_queue(ndev, pkts, bytes);
 		ret = rtl8196e_ring_tx_submit(priv->ring, skb, skb->data, skb->len,
-					     priv->vlan_id, priv->portmask,
+					     rtl8196e_tx_vid(priv, skb),
+					     rtl8196e_tx_ports(priv, skb),
 					     &was_empty);
 		if (ret < 0) {
 			netif_stop_queue(ndev);
@@ -1056,6 +1180,7 @@ static void rtl8196e_swcore_reset_work_fn(struct work_struct *work)
 		WRITE_ONCE(priv->swcore_recovery_failed, true);
 		napi_enable(&priv->napi);
 		netif_carrier_off(ndev);
+		rtl8196e_wan_carrier_off(priv);
 		priv->swcore_reprogram_fail++;
 		if (priv->swcore_retry_count < RTL8196E_RESET_RETRY_MAX) {
 			delay_ms = RTL8196E_RESET_RETRY_BASE_MS <<
@@ -1331,6 +1456,8 @@ static irqreturn_t rtl8196e_isr(int irq, void *dev_id)
 			netif_carrier_on(ndev);
 		else
 			netif_carrier_off(ndev);
+		if (IS_ENABLED(CONFIG_RTL8196E_ETH_MULTI_IFACE))
+			rtl8196e_wan_update_carrier(priv);
 	}
 
 	if (likely(status & (RX_DONE_IP_ALL | PKTHDR_DESC_RUNOUT_IP_ALL)))
@@ -1401,6 +1528,116 @@ static const struct net_device_ops rtl8196e_netdev_ops = {
 	.ndo_set_mac_address = rtl8196e_set_mac_address,
 	.ndo_change_mtu = rtl8196e_change_mtu,
 };
+
+#ifdef CONFIG_RTL8196E_ETH_MULTI_IFACE
+static struct rtl8196e_priv *rtl8196e_wan_priv(struct net_device *wan)
+{
+	return *(struct rtl8196e_priv **)netdev_priv(wan);
+}
+
+/* The WAN netdev needs eth0's rings, so bringing it up brings eth0 up (as DSA does). */
+static int rtl8196e_wan_open(struct net_device *wan)
+{
+	struct rtl8196e_priv *priv = rtl8196e_wan_priv(wan);
+	int ret = netif_running(priv->ndev) ? 0 : dev_open(priv->ndev, NULL);
+
+	if (!ret)
+		rtl8196e_wan_update_carrier(priv);
+	return ret;
+}
+
+static int rtl8196e_wan_stop(struct net_device *wan)
+{
+	netif_carrier_off(wan);
+	return 0;
+}
+
+static netdev_tx_t rtl8196e_wan_xmit(struct sk_buff *skb, struct net_device *wan)
+{
+	struct rtl8196e_priv *priv = rtl8196e_wan_priv(wan);
+	unsigned int len = skb->len;
+	int ret;
+
+	__vlan_hwaccel_put_tag(skb, htons(ETH_P_8021Q), priv->wan_iface.vlan_id);
+	skb->dev = priv->ndev;
+	ret = dev_queue_xmit(skb);
+	if (likely(ret == NET_XMIT_SUCCESS || ret == NET_XMIT_CN)) {
+		wan->stats.tx_packets++;
+		wan->stats.tx_bytes += len;
+	} else {
+		wan->stats.tx_dropped++;
+	}
+	return NETDEV_TX_OK;
+}
+
+static int rtl8196e_wan_set_mac_address(struct net_device *wan, void *p)
+{
+	struct rtl8196e_priv *priv = rtl8196e_wan_priv(wan);
+
+	if (netif_running(priv->ndev))
+		return -EBUSY;
+	return eth_mac_addr(wan, p);
+}
+
+static int rtl8196e_wan_change_mtu(struct net_device *wan, int new_mtu)
+{
+	struct rtl8196e_priv *priv = rtl8196e_wan_priv(wan);
+
+	if (netif_running(priv->ndev))
+		return -EBUSY;
+	WRITE_ONCE(wan->mtu, new_mtu);
+	return 0;
+}
+
+static const struct net_device_ops rtl8196e_wan_netdev_ops = {
+	.ndo_open = rtl8196e_wan_open,
+	.ndo_stop = rtl8196e_wan_stop,
+	.ndo_start_xmit = rtl8196e_wan_xmit,
+	.ndo_set_mac_address = rtl8196e_wan_set_mac_address,
+	.ndo_change_mtu = rtl8196e_wan_change_mtu,
+};
+
+/* interface@1, if the DT has one: a second netdev on its own VLAN and FID. */
+static int rtl8196e_wan_create(struct device *dev, struct rtl8196e_priv *priv)
+{
+	struct net_device *wan;
+	int ret;
+
+	ret = rtl8196e_dt_parse(dev, &priv->wan_iface, 1);
+	if (ret)
+		return ret == -ENOENT ? 0 : ret;
+	if ((priv->wan_iface.member_ports & (priv->portmask | rtl8196e_cpu_port_mask)) ||
+	    priv->wan_iface.vlan_id == priv->vlan_id) {
+		dev_err(dev, "interface@1 shares a port or the VLAN of interface@0\n");
+		return -EINVAL;
+	}
+	wan = alloc_etherdev(sizeof(priv));
+	if (!wan)
+		return -ENOMEM;
+	*(struct rtl8196e_priv **)netdev_priv(wan) = priv;
+	strscpy(wan->name, priv->wan_iface.ifname, IFNAMSIZ);
+	if (priv->wan_iface.mac_set)
+		eth_hw_addr_set(wan, priv->wan_iface.mac);
+	else
+		eth_hw_addr_gen(wan, priv->ndev->dev_addr, 1);
+	wan->netdev_ops = &rtl8196e_wan_netdev_ops;
+	wan->priv_flags |= IFF_NO_QUEUE;
+	SET_NETDEV_DEV(wan, dev);
+	wan->lltx = true;
+	wan->min_mtu = 576;
+	wan->max_mtu = priv->wan_iface.mtu;
+	wan->mtu = priv->wan_iface.mtu;
+	netif_carrier_off(wan);
+	priv->ndev->features |= NETIF_F_HW_VLAN_CTAG_TX;
+	priv->wan_ndev = wan;
+	return 0;
+}
+#else
+static int rtl8196e_wan_create(struct device *dev, struct rtl8196e_priv *priv)
+{
+	return 0;
+}
+#endif
 
 /* ethtool: identify the driver and the underlying platform device. */
 static void rtl8196e_get_drvinfo(struct net_device *ndev,
@@ -1770,7 +2007,7 @@ static int rtl8196e_probe(struct platform_device *pdev)
 	priv->ndev = ndev;
 	u64_stats_init(&priv->stats64.syncp);
 
-	ret = rtl8196e_dt_parse(&pdev->dev, &priv->iface);
+	ret = rtl8196e_dt_parse(&pdev->dev, &priv->iface, 0);
 	if (ret)
 		goto err_free;
 
@@ -1789,6 +2026,9 @@ static int rtl8196e_probe(struct platform_device *pdev)
 		ret = -EINVAL;
 		goto err_free;
 	}
+	ret = rtl8196e_wan_create(&pdev->dev, priv);
+	if (ret)
+		goto err_free;
 
 	{
 		struct regmap *syscon;
@@ -1818,6 +2058,9 @@ static int rtl8196e_probe(struct platform_device *pdev)
 		ret = -ENOMEM;
 		goto err_free;
 	}
+	rtl8196e_ring_set_rx_dev(priv->ring, 0xff, ndev);
+	if (rtl8196e_wan(priv))
+		rtl8196e_ring_set_rx_dev(priv->ring, rtl8196e_wan_ports(priv), rtl8196e_wan(priv));
 
 	timer_setup(&priv->link_timer, rtl8196e_link_timer_fn, 0);
 	timer_setup(&priv->tx_reclaim_timer, rtl8196e_tx_reclaim_timer_fn, 0);
@@ -1941,6 +2184,13 @@ static int rtl8196e_probe(struct platform_device *pdev)
 	ret = register_netdev(ndev);
 	if (ret)
 		goto err_irq;
+	if (rtl8196e_wan(priv)) {
+		ret = register_netdev(rtl8196e_wan(priv));
+		if (ret) {
+			unregister_netdev(ndev);
+			goto err_irq;
+		}
+	}
 
 	/* Publish for the watchdog panic-record snapshot. */
 	rtl8196e_panic_priv = priv;
@@ -1948,6 +2198,10 @@ static int rtl8196e_probe(struct platform_device *pdev)
 	dev_info(&pdev->dev,
 		 "v" RTL8196E_DRV_VERSION " (J. Nilo) - port:%d, vid:%u, mtu:%u\n",
 		 priv->phy_port, priv->vlan_id, ndev->mtu);
+	if (rtl8196e_wan(priv))
+		dev_info(&pdev->dev, "%s: ports 0x%x vid %u, %s: ports 0x%x vid %u\n",
+			 ndev->name, priv->portmask, priv->vlan_id, rtl8196e_wan(priv)->name,
+			 rtl8196e_wan_ports(priv), rtl8196e_wan_iface(priv)->vlan_id);
 	return 0;
 
 err_irq:
@@ -1955,6 +2209,8 @@ err_irq:
 err_ring:
 	rtl8196e_ring_destroy(priv->ring);
 err_free:
+	if (rtl8196e_wan(priv))
+		free_netdev(rtl8196e_wan(priv));
 	free_netdev(ndev);
 	return ret;
 }
@@ -1974,6 +2230,8 @@ static void rtl8196e_remove(struct platform_device *pdev)
 	/* Stop the panic notifier from dereferencing a freed instance. */
 	rtl8196e_panic_priv = NULL;
 
+	if (rtl8196e_wan(priv))
+		unregister_netdev(rtl8196e_wan(priv));
 	unregister_netdev(ndev);
 
 	irq = platform_get_irq(pdev, 0);
@@ -1983,6 +2241,8 @@ static void rtl8196e_remove(struct platform_device *pdev)
 	if (priv->ring)
 		rtl8196e_ring_destroy(priv->ring);
 
+	if (rtl8196e_wan(priv))
+		free_netdev(rtl8196e_wan(priv));
 	free_netdev(ndev);
 }
 
