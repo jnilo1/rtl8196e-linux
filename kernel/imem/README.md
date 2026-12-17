@@ -66,9 +66,9 @@ A text file, one line per selected input section:
 
 ```text
 # RTL8196E production I-MEM policy v1
-# Linux 6.18.68; 95 sections; selected occupation 15868/15872 bytes.
-# Selected from empty-window profiles captured on 6.18.68 (2 TX, 2 RX),
-# objective TX + 0.1 x RX coverage; bootstrap median byte retention 96.4% (200 replicates).
+# Linux 6.18.66; 89 sections; selected occupation 15868/15872 bytes.
+# Selected from empty-window profiles captured on 6.18.66 (2 TX, 2 RX),
+# objective TX + 0.1 x RX coverage; bootstrap median byte retention 96.0% (200 replicates).
 arch/mips/mm/c-lexra.o	.text.rlx_flush_dcache_fast
 kernel/softirq.o	.text.__local_bh_enable_ip
 ...
