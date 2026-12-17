@@ -9,7 +9,7 @@
 | **Audited code** | driver 2.24 |
 | **Last audit pass** | 2026-07-30 — A4, LED functional validation/fix |
 | **Last fully audited baseline** | v2.23 |
-| **Post-baseline changes** | v2.24: board-aware true LAN LED off (ETHDRV-016); v2.25: every member port brought up (PHY init, carrier, PHY-interface watchdog), reviewed at merge (R1); no datapath change |
+| **Post-baseline changes** | v2.24: board-aware true LAN LED off (ETHDRV-016); v2.25: every member port brought up (PHY init, carrier, PHY-interface watchdog), reviewed at merge (R1); v2.26: optional second interface (`CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off), reviewed at merge (R2); with the option off, no datapath change |
 | **Validation state** | A2 hardening bench/field evidence plus A3 static revalidation; A4 true-off mechanism visually validated on Lidl and compiled for both boards and both kernel lines; Sengled G4 not yet visually checked |
 | **Maintained kernels** | Linux 6.18 and 7.3, identical driver source |
 | **Current finding registry** | §4 |
@@ -26,6 +26,7 @@
 | A3 | 2026-07-30 | 2.23 | no new defect; security/performance contracts revalidated (§2c) | static source review |
 | A4 | 2026-07-30 | 2.23 → 2.24 | ETHDRV-016: `off` was physically DIM; pad-mux/GPIO fix (§2d) | register readback + visual Lidl validation; four builds |
 | R1 | 2026-12-16 | 2.24 → 2.25 | contributed member-port support reviewed at merge: single-port paths reduce to the old ones, the watchdog only checks ports `hw_reprogram()` enabled; `rx_poll`/`start_xmit` instructions unchanged, the ISR loop runs only on a link change | build on both lines; paired TCP/UDP bench on a single-port Lidl board: no throughput change once the text placement after the driver is restored |
+| R2 | 2026-12-17 | 2.25 → 2.26 | contributed second interface (`interface@1`, `CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off) reviewed at merge: eth1 MAC/MTU changes refused while eth0 runs, so the switch tables are only written by `hw_reprogram()`; the per-packet demux and VLAN selection compile out with the option off; `rx_poll`, `start_xmit`, `isr`, `tx_submit` and `tx_reclaim` keep their instructions (data addresses aside) | build on both lines with the option off, I-MEM policy and window unchanged; the driver text grows by 140 bytes, which moves the text after it (layout to re-record before the next bench); option on: contributor's QEMU model with the N302R devicetree, no hardware run |
 
 Pass A1 replaced the earlier cumulative log (A0). All A0 finding IDs remain
 resolvable in §4 because the other driver documents and the GPIO audit

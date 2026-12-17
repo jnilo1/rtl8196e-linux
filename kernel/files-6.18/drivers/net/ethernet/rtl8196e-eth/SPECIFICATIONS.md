@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Document date** | 2026-07-30 |
-| **Driver version** | 2.25 (`RTL8196E_DRV_VERSION` in `rtl8196e_main.c`). v2.24 fixes true LAN LED off by routing the board-declared active-low pad to an inactive GPIO output; v2.25 initialises the PHY of every member port and takes the carrier from any of them; the v2.23 datapath and recovery baseline is unchanged |
+| **Driver version** | 2.26 (`RTL8196E_DRV_VERSION` in `rtl8196e_main.c`). v2.24 fixes true LAN LED off by routing the board-declared active-low pad to an inactive GPIO output; v2.25 initialises the PHY of every member port and takes the carrier from any of them; v2.26 adds an optional second interface (`interface@1`, `CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off); the v2.23 datapath and recovery baseline is unchanged |
 
 Goals/non-goals contract and externally observable behaviour of the
 driver. The architecture rationale lives in `DESIGN.md`, findings and
@@ -258,7 +258,7 @@ The four `.c` files build into `rtl8196e_eth.o` (`Makefile` in this directory).
 | `RTL8196E_TX_RECLAIM_MS`  |     4 | `rtl8196e_main.c` (software TX-reclaim timer period) |
 | `RTL8196E_RESET_RETRY_MAX` |     3 | `rtl8196e_main.c` (bounded reset reprogram retries) |
 | `RTL8196E_RESET_RETRY_BASE_MS` | 1000 | `rtl8196e_main.c` (1/2/4 second retry backoff) |
-| `RTL8196E_DRV_VERSION`    | "2.25" | `rtl8196e_main.c` |
+| `RTL8196E_DRV_VERSION`    | "2.26" | `rtl8196e_main.c` |
 
 ## 11. Init sequence
 

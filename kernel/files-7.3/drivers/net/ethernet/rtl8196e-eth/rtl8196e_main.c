@@ -29,7 +29,7 @@
 #include "rtl8196e_regs.h"
 
 #define RTL8196E_DRV_NAME "rtl8196e-eth"
-#define RTL8196E_DRV_VERSION "2.25"
+#define RTL8196E_DRV_VERSION "2.26"
 
 #define RTL8196E_TX_DESC      128
 #define RTL8196E_RX_DESC      128
@@ -511,7 +511,7 @@ static void rtl8196e_wan_update_carrier(struct rtl8196e_priv *priv)
 	if (!wan)
 		return;
 	if (netif_running(priv->ndev) && netif_running(wan))
-		for (port = 0; port < 5; port++)
+		for (port = 0; port < RTL8196E_NUM_PHY_PORTS; port++)
 			if ((ports & BIT(port)) && rtl8196e_hw_link_up(&priv->hw, port)) {
 				netif_carrier_on(wan);
 				return;

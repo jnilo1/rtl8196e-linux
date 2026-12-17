@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Document date** | 2026-08-02 |
-| **Driver version** | 2.25 (`RTL8196E_DRV_VERSION` in `rtl8196e_main.c`); 2.24 adds true board-aware LAN LED off, 2.25 brings up every member port (PHY init, carrier, PHY-interface watchdog), both without changing the v2.23 datapath/recovery baseline |
+| **Driver version** | 2.26 (`RTL8196E_DRV_VERSION` in `rtl8196e_main.c`); 2.24 adds true board-aware LAN LED off, 2.25 brings up every member port (PHY init, carrier, PHY-interface watchdog), 2.26 adds an optional second interface (`interface@1`, `CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off; see `SPECIFICATIONS.md`), all without changing the v2.23 datapath/recovery baseline |
 
 Architecture reference for the from-scratch Ethernet driver. Findings
 and audit history live in `AUDIT.md`; the goals/non-goals contract is
