@@ -321,6 +321,28 @@ one the original patches give.
 
 ---
 
+## Lexra constraints
+
+`-march=lx4380` describes the RLX4181 as a MIPS I core. What the Lexra patches
+must keep, whatever the versions:
+
+- **No `ll`/`sc`.** GCC's `ISA_HAS_LL_SC` stays off for `lx4380` (`970-Lexra`),
+  and musl's MIPS atomics avoid `ll`/`sc` (`900-Lexra`). The kernel side is
+  `cpu_has_llsc 0`.
+- **`lwl`/`lwr`/`swl`/`swr` stay enabled.** The RLX4181 executes them natively,
+  and GCC uses them for unaligned accesses such as packed structure fields.
+  `970-Lexra` disables them for `lx5280` only. A 6.18 kernel built with this
+  recipe holds 161 `lwl` and 161 `lwr` (JFFS2 node parsing at every mount,
+  `__raw_copy_from_user`, `__csum_partial_copy_from_user`), BusyBox 385 of each,
+  otbr-agent about 1,870. They run in production without a fault, and the kernel
+  does not emulate them: `do_ri()` only simulates `ll`/`sc`, `rdhwr` and `sync`,
+  and the unaligned handler (`do_ade()`) sends a faulting `lwl`/`lwr` to
+  `SIGBUS`. A patch that turns them off (OpenWrt carries one,
+  `980-lexra-no-lwl-lwr`) only makes unaligned accesses bigger and slower on
+  this SoC, so the recipe does not take it.
+
+---
+
 ## Required outputs
 
 Your work must produce:

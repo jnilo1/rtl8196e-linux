@@ -103,7 +103,7 @@ and storage integrity.
   under `CONFIG_CPU_BIG_ENDIAN`, with partial-word shift helpers for 1-byte
   accesses; every boot (squashfs rootfs, JFFS2 userdata) exercises it.
 - **Alignment.** `rtk_read`/`rtk_write` drain leading unaligned bytes, then move
-  4-byte words, then the tail — correct on a core without `lwl`/`lwr`.
+  4-byte words, then the tail, so every word access is aligned.
 - **Serialization.** The SPI core's message queue guarantees one in-flight
   transfer per controller; `ioc_base` is only touched inside that pipeline, so
   `set_cs`/`transfer_one` need no lock.

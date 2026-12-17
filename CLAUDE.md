@@ -30,7 +30,8 @@ Everything in this repository is written in **English**: code, comments, documen
 ### Lexra quirks that shape the port
 
 - No hardware integer division: use the `div_u64()` family.
-- No `lwl`/`lwr`/`swl`/`swr` (unaligned load/store): custom atomics and helpers under `arch/mips/realtek/`. This is also why the toolchain is patched.
+- No `ll`/`sc`: `cpu_has_llsc` is 0 in `cpu-feature-overrides.h`, so the kernel's atomics fall back to sequences that disable interrupts (single core). The toolchain is patched for the same reason (GCC `970-Lexra`, musl `900-Lexra`).
+- `lwl`/`lwr`/`swl`/`swr` (unaligned load/store) do execute on the RLX4181, and the toolchain deliberately leaves them enabled (`toolchain/TOOLCHAIN_UPDATE.md`, "Lexra constraints").
 - No CP0 `Count` register: the clocksource is the RTL819x hardware timer (`timer-rtl819x.c`, 40 ns resolution).
 - Non-coherent write-back L1: every DMA path flushes and invalidates by hand. This is the biggest source of Ethernet corruption on this platform; `rtl8196e-eth` is the reference for any new DMA code.
 - Never substitute a stock `mips-linux-gnu-gcc`: it emits instructions the core does not have.

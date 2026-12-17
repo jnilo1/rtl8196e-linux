@@ -25,11 +25,12 @@ docs/                      PORTING.md: what carries over to a new kernel line, h
 
 ## Toolchain
 
-The RLX4181 is not a stock MIPS core: it lacks the unaligned load/store
-instructions (`lwl`/`lwr`/`swl`/`swr`) and has Lexra-specific ones. The kernel
-and everything that runs on the SoC are built with `mips-lexra-linux-musl`, a
-GCC / binutils / musl toolchain patched for Lexra. A stock `mips-linux-gnu-gcc`
-emits instructions this core does not have.
+The RLX4181 is not a stock MIPS core: it is a MIPS I class core without
+`ll`/`sc`, and it has Lexra-specific instructions. It does execute the unaligned
+load/store instructions (`lwl`/`lwr`/`swl`/`swr`), which the toolchain leaves
+enabled. The kernel and everything that runs on the SoC are built with
+`mips-lexra-linux-musl`, a GCC / binutils / musl toolchain patched for Lexra.
+A stock `mips-linux-gnu-gcc` emits instructions this core does not have.
 
 Where each part comes from:
 
