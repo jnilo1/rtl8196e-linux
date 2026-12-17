@@ -53,7 +53,8 @@ next line.
   `eth_hw_addr_set()`.
 - Moves: `irq_domain_add_legacy()` → `irq_domain_create_legacy(of_fwnode_handle(np), …)`;
   `local_flush_data_cache_page` is gone (use `flush_data_cache_page`);
-  `fw_passed_dtb` is gone (the built-in DTB is found through `__dtb_start`);
+  `fw_passed_dtb` is gone (the built-in DTB is found through `__dtb_start`, one passed
+  by the loader through `fw_arg0`/`fw_arg1`);
   `spi_device.chip_select` is an array (`spi_get_chipselect(spi, 0)`).
 - Config: `CONFIG_BASE_SMALL` is a bool (`y`/`n`), no longer `1`.
 - Warnings: platform callbacks need their prototypes (`<asm/bootinfo.h>`,
