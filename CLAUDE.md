@@ -90,6 +90,8 @@ For kernel C, run `scripts/checkpatch.pl` on the patch, not on the whole file, a
 
 Comparing two builds: set `KBUILD_BUILD_TIMESTAMP`, `KBUILD_BUILD_USER`, `KBUILD_BUILD_HOST` and `KBUILD_BUILD_VERSION`, and build from the same absolute path, otherwise the vmlinux and vDSO build-ids differ. Between toolchains the kernel banner (it names the compiler) shifts the data that follows it, so compare the disassembly instruction by instruction rather than image bytes.
 
+After any change to `rtl8196e-eth` (or to `setup.c`, which takes the devicetree QEMU passes), run the QEMU tests: `tests/qemu/build.sh` then `tests/qemu/run_tests.py`, all green. They check the port choice, the PVIDs and the interfaces without hardware; they do not check DMA coherency, the I-MEM placement or timing (`tests/qemu/README.md`).
+
 Hardware validation (flash, boot, benches) happens in a consuming firmware; the gateway's procedures live in its own repository.
 
 ## Toolchain

@@ -21,6 +21,7 @@ kernel/
   imem/                    I-MEM placement tools (policies belong to each firmware)
   scripts/                 maintenance tools (extract_patches.sh)
 docs/                      PORTING.md: what carries over to a new kernel line, how to debug a port
+tests/qemu/                Ethernet regression tests on a QEMU model of the RTL8196E (no hardware)
 ```
 
 ## Toolchain
@@ -91,6 +92,9 @@ kernel line in a fresh `ubuntu:22.04` container with only these packages
 (`--no-install-recommends`), as an unprivileged user. crosstool-NG refuses to
 build as root. Nothing in this repository installs host packages; a firmware's
 own setup script may.
+
+The QEMU tests (`tests/qemu/`) are optional; only they need QEMU's build
+dependencies: `ninja-build pkg-config libglib2.0-dev libslirp-dev python3-venv`.
 
 ## Building
 
