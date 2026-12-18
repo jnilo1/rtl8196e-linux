@@ -41,6 +41,7 @@ What it does not model, and so what these tests cannot catch:
 - **No L2 or VLAN switching between ports.** A frame the CPU sends reaches every cable whose port is in its `ph_portlist`, and an ASIC lookup (`PKTHDR_HWLOOKUP`) reaches the `lanport` cable only. The VLAN and L2 tables are stored, not obeyed. The tests check the driver's port choice and the PVIDs it programs, not the ASIC's forwarding between LAN jacks.
 - **Checksums and CRC.** The RX checksum-OK bits are always set, and the CRC is never checked.
 - **PHYs.** MDIO answers at once, from five generic MII PHYs.
+- **No cache.** The RLX4181's L1 is write-back and not coherent with DMA, and a missing flush or invalidate is the main source of Ethernet corruption on this SoC. In QEMU, descriptors and buffers are always coherent, so such a bug cannot show: a green run is not a DMA check.
 - **I-MEM and D-MEM.** The COP3 windows are stored only: code placed in I-MEM runs from DRAM. A policy's placement is not exercised, and neither is its timing.
 - **Host timing.** Timers and the watchdog run on the host clock at their programmed rates, but TCG runs the CPU about 12× faster than the RLX4181. Throughput, NAPI budgets and anything that races CPU work against a deadline mean nothing here.
 - **No PCIe, Wi-Fi or UART1.** The Lidl EFR32 bridge has nothing to talk to.
