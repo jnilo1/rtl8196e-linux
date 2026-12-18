@@ -9,8 +9,14 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=${QEMU_SRC:-$HERE/qemu-src}
 TAG=v11.1.4
+COMMIT=d82d183997549b1c62836a19621dad1cb48fbaf5   # what TAG named when the patches were tested
 if [ ! -d "$SRC/.git" ]; then
   git clone -q --depth 1 -b $TAG https://gitlab.com/qemu-project/qemu.git "$SRC"
+  got=$(git -C "$SRC" rev-parse HEAD)
+  if [ "$got" != $COMMIT ]; then
+    echo "ERROR: $TAG is $got, not $COMMIT; remove $SRC and check the tag" >&2
+    exit 1
+  fi
   git -C "$SRC" -c user.name=build -c user.email=build@localhost am -q "$HERE"/qemu/*.patch
 fi
 cd "$SRC"

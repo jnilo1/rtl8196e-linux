@@ -3,7 +3,7 @@
 Functional regression tests of the Ethernet driver without hardware, on a QEMU model of the RTL8196E. QEMU boots the platform's `vmlinux` directly, with a devicetree and a small BusyBox initramfs. There is no flash image and no bootloader, so no vendor firmware is involved. The switch ports are QEMU network backends (slirp). Each one is a cable in one jack, and every cable is captured to a pcap.
 
 ```bash
-tests/qemu/build_qemu.sh    # QEMU v11.1.4 + qemu/*.patch -> tests/qemu/qemu-src/build/qemu-system-mips
+tests/qemu/build_qemu.sh    # QEMU v11.1.4 (commit checked) + qemu/*.patch -> tests/qemu/qemu-src/build/qemu-system-mips
 tests/qemu/build.sh         # kernels, DTBs and initramfs -> tests/qemu/out/ (Linux host, Lexra toolchain)
 tests/qemu/run_tests.py     # all tests; exit code 0 when they pass, 1 otherwise
 tests/qemu/run_tests.py n302r-wan --logs /tmp/logs   # one test, keeping its console log and captures
@@ -27,7 +27,7 @@ QEMU starts the CPU at the ELF entry with the UHI convention: `a0 = -2` and `a1`
 
 ## The model
 
-The patches in `qemu/` add the Lexra RLX4181 CPU (`-cpu rlx4181`) and the `rtl8196e` machine to QEMU v11.1.4. They come from [openwrt-totolink-n302r](https://github.com/leon-wbr/openwrt-totolink-n302r) (`emu/qemu/`), where the model also boots a real N302R flash through the stock bootloader. Its `docs/emulator.md` describes every modelled block. The patches are vendored here, not fetched from there, so that a commit of this repository pins the exact model its tests ran on and the review covers the code that runs. They are GPL-2.0-or-later, as QEMU is.
+The patches in `qemu/` add the Lexra RLX4181 CPU (`-cpu rlx4181`) and the `rtl8196e` machine to QEMU v11.1.4. `0001` to `0005` come from [openwrt-totolink-n302r](https://github.com/leon-wbr/openwrt-totolink-n302r) (`emu/qemu/` at commit `c95e689f6422c61cdcc29e53988d0a19bebdb228`, where `0005` is the second of two patches numbered `0004`); `0006` (direct boot) was written for this repository. In that repository the model also boots a real N302R flash through the stock bootloader. Its `docs/emulator.md` describes every modelled block. The patches are vendored here, not fetched from there, so that a commit of this repository pins the exact model its tests ran on and the review covers the code that runs. They are GPL-2.0-or-later, as QEMU is.
 
 What the tests rely on:
 
