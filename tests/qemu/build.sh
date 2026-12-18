@@ -49,10 +49,11 @@ if [ "${SKIP_KERNEL:-0}" != 1 ]; then
     for want in CONFIG_BLK_DEV_INITRD=y CONFIG_RTL8196E_ETH=y; do
       grep -qx "$want" "$tree/.config" || { echo "ERROR: $want lost in $tree/.config" >&2; exit 1; }
     done
-    if [ $opt = on ]; then
-      grep -qx CONFIG_RTL8196E_ETH_MULTI_IFACE=y "$tree/.config"
-    else
-      ! grep -qx CONFIG_RTL8196E_ETH_MULTI_IFACE=y "$tree/.config"
+    has=off
+    grep -qx CONFIG_RTL8196E_ETH_MULTI_IFACE=y "$tree/.config" && has=on
+    if [ $has != $opt ]; then
+      echo "ERROR: CONFIG_RTL8196E_ETH_MULTI_IFACE is $has in $tree/.config, want $opt" >&2
+      exit 1
     fi
     cp "$tree/vmlinux" "$OUT/vmlinux-$opt"
   done
