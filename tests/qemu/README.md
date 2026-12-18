@@ -11,6 +11,14 @@ tests/qemu/run_tests.py n302r-wan --logs /tmp/logs   # one test, keeping its con
 
 `build.sh` needs a Linux host with the toolchain and the packages of the top-level README, "Host requirements". The kernels are built by `kernel/build_kernel.sh` (`BOARD=lidl`, tree `linux-<line>-qemu-{on,off}-rtl8196e` under `BUILD_ROOT`). It uses the reference configuration plus `kernel.config` (`CONFIG_BLK_DEV_INITRD=y`), and `CONFIG_RTL8196E_ETH_MULTI_IFACE` is on in one kernel and off in the other. BusyBox 1.37.0 is fetched and checked against its SHA-256. `build_qemu.sh` and `run_tests.py` run on Linux and macOS. QEMU needs `ninja`, `pkg-config`, glib and libslirp (Debian: `ninja-build pkg-config libglib2.0-dev libslirp-dev python3-venv`; macOS with Homebrew: `ninja pkg-config glib libslirp`). `run_tests.py` needs Python 3.8 or later and nothing outside its standard library.
 
+## I-MEM and cache studies
+
+Both test kernels start with zero bytes in I-MEM, even when the calling
+shell exports a firmware policy. The names `on` and `off` refer only to
+the second Ethernet interface. Build a separate candidate tree and use the
+[optional cache plugin and fixed-trace replay](icache/README.md) to test
+placement. Ethernet tests run independently of this instrumentation.
+
 ## Tests
 
 | Test | Kernel and DT | Cables | Checks |
@@ -41,7 +49,7 @@ What it does not model, and so what these tests cannot catch:
 - **No L2 or VLAN switching between ports.** A frame the CPU sends reaches every cable whose port is in its `ph_portlist`, and an ASIC lookup (`PKTHDR_HWLOOKUP`) reaches the `lanport` cable only. The VLAN and L2 tables are stored, not obeyed. The tests check the driver's port choice and the PVIDs it programs, not the ASIC's forwarding between LAN jacks.
 - **Checksums and CRC.** The RX checksum-OK bits are always set, and the CRC is never checked.
 - **PHYs.** MDIO answers at once, from five generic MII PHYs.
-- **No cache.** The RLX4181's L1 is write-back and not coherent with DMA, and a missing flush or invalidate is the main source of Ethernet corruption on this SoC. In QEMU, descriptors and buffers are always coherent, so such a bug cannot show: a green run is not a DMA check.
-- **I-MEM and D-MEM.** The COP3 windows are stored only: code placed in I-MEM runs from DRAM. A policy's placement is not exercised, and neither is its timing.
-- **Host timing.** Timers and the watchdog run on the host clock at their programmed rates, but TCG runs the CPU about 12× faster than the RLX4181. Throughput, NAPI budgets and anything that races CPU work against a deadline mean nothing here.
+- **DMA coherency.** Descriptors and buffers remain coherent in the emulator. The optional instruction-cache plugin cannot detect missing DMA flushes or invalidations.
+- **I-MEM and D-MEM.** The machine stores the COP3 window registers and executes code from DRAM. The plugin accounts for instruction fetches in the linked I-MEM interval without changing guest timing.
+- **Host timing.** TCG throughput and timer delivery depend on the host. A fixed trace keeps the execution stream constant when comparing placements. It cannot reproduce timing feedback such as a change in NAPI batching.
 - **No PCIe, Wi-Fi or UART1.** The Lidl EFR32 bridge has nothing to talk to.

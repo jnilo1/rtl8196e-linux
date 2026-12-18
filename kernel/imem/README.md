@@ -16,12 +16,21 @@ the window is empty.
 | Build | `kernel/build_kernel.sh`: applies a policy, relinks, runs the safety gates; profiling and reference modes (below) | chooses the mode and passes its policy and layout |
 | Formats | policy (`write_policy.py` writes it, `verify_policy.py` checks it), text layout (`text_layout.py`) | keeps one policy per exact point release, e.g. `policies/<version>.tsv`, and optional `layouts/<version>/` |
 | Tools | `kernel/imem/*.py`, `exclude.tsv` (runtime-patched sections never eligible) | drives them from its own campaign scripts |
-| Measurement | — | profiling captures on its hardware under its workload, benches, choice of the RX weight, promotion decision, throughput figures |
+| Measurement | Optional [QEMU I-cache replay](../../tests/qemu/icache/README.md) on an empty-window trace | profiling captures on its hardware under its workload, benches, choice of the RX weight, promotion decision, throughput figures |
 | Safety gates | refuse a build whose window holds a runtime-patch site, overflows 16 KiB, or does not reproduce the policy | none to add; a failed gate is not waived |
 
 rtl8196e-gateway is the first firmware to run a full campaign; its procedure,
 scripts and results are in its `3-Main-SoC-Realtek-RTL8196E/32-Kernel/scripts/imem/README.md`
 and serve as a worked example.
+
+## Offline placement check
+
+The [QEMU kit](../../tests/qemu/icache/README.md) builds single- and dual-interface
+references with `__iram == __iram_tail` (zero bytes occupied). Keep the
+window support enabled so a separate firmware policy can use the same
+kernel configuration. Record the single-interface workload once and replay
+it against candidate link reports. This estimates the change in instruction
+cache misses at fixed execution. Validate the ranking on the target board.
 
 ## Build contract
 

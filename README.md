@@ -21,7 +21,7 @@ kernel/
   imem/                    I-MEM placement tools (policies belong to each firmware)
   scripts/                 maintenance tools (extract_patches.sh)
 docs/                      PORTING.md: what carries over to a new kernel line, how to debug a port
-tests/qemu/                Ethernet regression tests on a QEMU model of the RTL8196E (no hardware)
+tests/qemu/                QEMU Ethernet regression tests and optional I-cache replay
 ```
 
 ## Toolchain
@@ -95,6 +95,18 @@ own setup script may.
 
 The QEMU tests (`tests/qemu/`) are optional; only they need QEMU's build
 dependencies: `ninja-build pkg-config libglib2.0-dev libslirp-dev python3-venv`.
+
+## QEMU and I-MEM placement
+
+[Run the Ethernet tests](tests/qemu/README.md) to boot the platform directly
+with a test devicetree and BusyBox initramfs. Both reference kernels use
+**0 bytes of I-MEM**. The build checks that `__iram == __iram_tail`.
+
+[Record and replay a workload](tests/qemu/icache/README.md) to compare a
+firmware-supplied policy with the empty reference. The optional TCG plugin
+models L1 instruction-cache misses. It needs a C++17 compiler for the replay
+tool and zlib development headers. The firmware maintains its own policies
+and measures throughput on hardware.
 
 ## Building
 

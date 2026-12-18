@@ -82,3 +82,13 @@ next line.
   addresses (subtract `0xA0000000` from a KSEG1 address).
 - **Bisect the blame first.** Remove the work in progress from the tree and rebuild;
   if the fault stays, it is in the committed port.
+
+
+## QEMU checks for a port
+
+Run the [Ethernet suite](../tests/qemu/README.md) with `KERNEL` set to the
+new line and a fresh `OUT` directory. Both reference kernels should have an
+empty I-MEM window. Confirm direct boot with a supplied DTB and check the
+built-in DTB fallback separately on hardware. Recreate the [I-cache trace](../tests/qemu/icache/README.md)
+after a kernel or toolchain change. Policies and hardware results belong
+to the consuming firmware.
