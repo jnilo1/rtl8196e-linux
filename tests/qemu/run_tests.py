@@ -98,7 +98,11 @@ class Guest:
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         threading.Thread(target=self._reader, daemon=True).start()
         self.n = 0
-        self.expect(rb"rtl8196e-qemu: ready", BOOT_TIMEOUT)
+        try:
+            self.expect(rb"rtl8196e-qemu: ready", BOOT_TIMEOUT)
+        except BaseException:
+            self.stop()
+            raise
         self.boot_log = (self.dir / "console.log").read_bytes().decode(errors="replace")
 
     def _reader(self):
@@ -124,8 +128,12 @@ class Guest:
                     self.buf = self.buf[m.end():]
                     return m
                 left = end - time.monotonic()
-                if left <= 0 or self.proc.poll() is not None:
-                    raise AssertionError(f"timeout waiting for {pattern!r} (console.log in {self.dir})")
+                status = self.proc.poll()
+                if left <= 0 or status is not None:
+                    why = "timeout" if status is None else f"QEMU exited with status {status}"
+                    tail = self.buf.decode(errors="replace").replace("\r", "").splitlines()[-10:]
+                    raise AssertionError(f"{why} waiting for {pattern!r} (console.log in {self.dir})"
+                                         + "".join(f"\n    | {line}" for line in tail))
                 self.lock.wait(min(left, 1))
 
     def sh(self, cmd, timeout=60):
@@ -158,7 +166,8 @@ class Guest:
         if self.proc.poll() is None:
             self.proc.kill()
         self.proc.wait()
-        self.log.close()
+        if not self.log.closed:
+            self.log.close()
 
 
 class Runner:
