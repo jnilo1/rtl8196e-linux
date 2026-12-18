@@ -207,11 +207,16 @@ class Runner:
             self.check(f"p{port}: the driver took both interfaces from the passed DT",
                        "eth0: ports 0x1e vid 1, eth1: ports 0x1 vid 2" in g.boot_log)
             self.lan_basics(g, port, eth1=True)
+            # give eth1 its WAN address and make it send: none of it may reach the LAN cable
+            g.sh("ifconfig eth1 10.0.2.15 netmask 255.255.255.0 up; ping -c 2 -W 1 10.0.2.2; true", timeout=30)
+            st, macs = g.sh("cat /sys/class/net/eth1/address")
+            wan_mac = bytes.fromhex(macs.split()[0].replace(":", ""))
         finally:
             g.stop()
         frames = pcap_frames(g.dir / f"p{port}.pcap")
         self.check(f"p{port}: the LAN capture has no WAN addresses",
                    not [a for f in frames for a in ipv4_addrs(f) if a.startswith("10.0.2.")])
+        self.check(f"p{port}: the LAN capture has no eth1 frame", not [f for f in frames if f[6:12] == wan_mac])
 
     def n302r_wan(self):
         g = self.boot("n302r-wan", "vmlinux-on", "n302r.dtb", 4, {4: LAN, 0: WAN})
@@ -239,6 +244,7 @@ class Runner:
         self.check("wan: no eth0 frame on the WAN cable", not [f for f in wan if f[6:12] == lan_mac])
         self.check("wan: no LAN address on the WAN cable",
                    not [a for f in wan for a in ipv4_addrs(f) if a.startswith("192.168.1.")])
+        self.check("wan: eth0 sent frames on the LAN cable", any(f[6:12] == lan_mac for f in lan))
         self.check("wan: no eth1 frame on the LAN cable", not [f for f in lan if f[6:12] == wan_mac])
         self.check("wan: no WAN address on the LAN cable",
                    not [a for f in lan for a in ipv4_addrs(f) if a.startswith("10.0.2.")])
