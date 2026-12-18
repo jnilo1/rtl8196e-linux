@@ -20,7 +20,13 @@ if [ ! -d "$SRC/.git" ]; then
   git -C "$SRC" -c user.name=build -c user.email=build@localhost am -q "$HERE"/qemu/*.patch
 fi
 cd "$SRC"
-[ -f build/build.ninja ] || ./configure --target-list=mips-softmmu --enable-slirp --disable-docs \
+# A failed clone or git am can leave .git present on the next invocation.
+TREE=989d879eb910a2ca6ebb3237f9d54bb60b61b3cd
+if [ "$(git rev-parse HEAD^{tree})" != "$TREE" ] || ! git diff --quiet HEAD --; then
+  echo "ERROR: expected the clean patched QEMU tree $TREE. Set QEMU_SRC to a fresh directory." >&2
+  exit 1
+fi
+[ -f build/build.ninja ] || ./configure --target-list=mips-softmmu --enable-plugins --enable-slirp --disable-docs \
   --disable-werror --disable-cocoa --disable-sdl --disable-gtk --disable-vnc --disable-tools \
   --disable-guest-agent >/dev/null
 jobs=$( (nproc || sysctl -n hw.ncpu) 2>/dev/null)
