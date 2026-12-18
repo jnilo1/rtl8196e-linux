@@ -44,6 +44,8 @@ if [ "${SKIP_KERNEL:-0}" != 1 ]; then
     rm "$cfg.frag"
     tree=$BUILD_ROOT/linux-$LINE-qemu-$opt-rtl8196e
     rm -f "$tree/.config"
+    # These are empty-window references, even in a firmware build shell.
+    IMEM_POLICY_DISABLE=1 TEXT_LAYOUT_DISABLE=1 IMEM_PROFILE=0 IMEM_EMPTY=0 \
     KERNEL=$LINE BOARD=lidl BUILD_TAG=qemu-$opt BUILD_ROOT=$BUILD_ROOT KCONFIG_FILE=$cfg \
       "$PLATFORM/kernel/build_kernel.sh" vmlinux
     for want in CONFIG_BLK_DEV_INITRD=y CONFIG_RTL8196E_ETH=y; do
@@ -55,6 +57,11 @@ if [ "${SKIP_KERNEL:-0}" != 1 ]; then
       echo "ERROR: CONFIG_RTL8196E_ETH_MULTI_IFACE is $has in $tree/.config, want $opt" >&2
       exit 1
     fi
+    awk '$3 == "__iram" { lo=$1 } $3 == "__iram_tail" { hi=$1 }
+         END { exit !(lo != "" && lo == hi) }' "$tree/System.map" || {
+      echo "ERROR: expected an empty I-MEM window in $tree" >&2
+      exit 1
+    }
     cp "$tree/vmlinux" "$OUT/vmlinux-$opt"
   done
 fi
