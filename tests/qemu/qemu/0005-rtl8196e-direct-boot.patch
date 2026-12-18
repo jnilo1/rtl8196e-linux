@@ -1,0 +1,224 @@
+From 104ded5df125d08d291226b975410d9cb351177a Mon Sep 17 00:00:00 2001
+From: emu <emu@localhost>
+Date: Thu, 17 Dec 2026 23:14:13 +0400
+Subject: [PATCH] hw/mips/rtl8196e: direct kernel boot (-kernel, -dtb, -initrd,
+ -append)
+
+-kernel loads an ELF at its link address and starts the CPU at its entry
+without the bootloader: a0 = -2 and a1 = the devicetree's KSEG0 address
+(UHI) with -dtb, a0 = 0 without. -append replaces /chosen/bootargs and
+-initrd sets /chosen/linux,initrd-start and -end, so both need -dtb. The
+devicetree and the initrd sit below the last 1 MiB of RAM, which board
+devicetrees reserve for the bootloader's hand-off words. flash= becomes
+optional with -kernel: without it the chip is blank and not backed by a
+file. The flash path is unchanged.
+---
+ hw/mips/Kconfig    |   3 +-
+ hw/mips/rtl8196e.c | 119 ++++++++++++++++++++++++++++++++++++++++++---
+ 2 files changed, 113 insertions(+), 9 deletions(-)
+
+diff --git a/hw/mips/Kconfig b/hw/mips/Kconfig
+index 9687fc0..0d37018 100644
+--- a/hw/mips/Kconfig
++++ b/hw/mips/Kconfig
+@@ -90,6 +90,7 @@ config FW_CFG_MIPS
+ config RTL8196E
+     bool
+     default y
+-    depends on MIPS && !MIPS64
++    depends on MIPS && !MIPS64 && FDT
++    select DEVICE_TREE
+     select SERIAL_MM
+     select UNIMP
+diff --git a/hw/mips/rtl8196e.c b/hw/mips/rtl8196e.c
+index 61d0269..1ff417d 100644
+--- a/hw/mips/rtl8196e.c
++++ b/hw/mips/rtl8196e.c
+@@ -1,8 +1,17 @@
+ /*
+  * Realtek RTL8196E SoC (TOTOLINK N302R Plus): boots the real 4 MiB SPI NOR
+- * image from the reset vector through the stock bootloader.
++ * image from the reset vector through the stock bootloader, or a kernel ELF
++ * directly.
+  *
+  *   -M rtl8196e,flash=FILE[,jedec=0x1c3016][,lanport=4][,p0=NETDEV]..[,p4=NETDEV]
++ *   -M rtl8196e[,flash=FILE] -kernel vmlinux
++ *       [-dtb DTB [-append ARGS] [-initrd FILE]]
++ *
++ * Direct boot starts the CPU at the ELF entry with the UHI convention: a0 = -2
++ * and a1 = the devicetree's KSEG0 address when -dtb is given (a0 = 0
++ * otherwise). -append replaces /chosen/bootargs and -initrd sets
++ * /chosen/linux,initrd-start and -end, so both need -dtb. Without flash= the
++ * flash chip is blank (erased) and not backed by a file.
+  *
+  * Register-level sources: jnilo1/rtl8196e-gateway (6.18 drivers, DTS and the
+  * reworked btcode) and the Realtek SDK 3.4.9.3 (2.6.30 BSP), plus the stock
+@@ -19,6 +28,7 @@
+ #include "qemu/error-report.h"
+ #include "qapi/error.h"
+ #include "hw/core/clock.h"
++#include "hw/core/loader.h"
+ #include "hw/core/boards.h"
+ #include "hw/core/irq.h"
+ #include "hw/core/sysbus.h"
+@@ -28,10 +38,13 @@
+ #include "hw/misc/unimp.h"
+ #include "hw/mips/rtl8196e.h"
+ #include "system/address-spaces.h"
++#include "system/device_tree.h"
+ #include "system/reset.h"
+ #include "system/runstate.h"
+ #include "system/system.h"
+ #include "target/mips/cpu.h"
++#include "elf.h"
++#include <libfdt.h>
+ 
+ #define BUS_HZ          200000000ULL
+ 
+@@ -699,9 +712,93 @@ static void sysc_write(void *opaque, hwaddr addr, uint32_t old, uint32_t val)
+ 
+ /* ------------------------------------------------------------------ */
+ 
++static struct {
++    bool on;
++    uint64_t entry;
++    uint32_t dtb;        /* physical; 0 = none */
++} rtl_direct;
++
+ static void main_cpu_reset(void *opaque)
+ {
+-    cpu_reset(CPU(opaque));
++    MIPSCPU *cpu = opaque;
++    CPUMIPSState *env = &cpu->env;
++    hwaddr dtb = rtl_direct.dtb;
++
++    cpu_reset(CPU(cpu));
++    if (rtl_direct.on) {
++        env->active_tc.PC = rtl_direct.entry;
++        env->active_tc.gpr[4] = dtb ? -2 : 0;
++        env->active_tc.gpr[5] = dtb ? cpu_mips_phys_to_kseg0(NULL, dtb) : 0;
++        env->active_tc.gpr[6] = 0;
++        env->active_tc.gpr[7] = 0;
++    }
++}
++
++/*
++ * Direct boot: the ELF at its link address, the devicetree and the initrd at
++ * the top of RAM below the last 1 MiB, which board devicetrees reserve for
++ * the bootloader's hand-off words.
++ */
++static void rtl_load_direct(MachineState *machine)
++{
++    uint64_t low, high;
++    hwaddr top = machine->ram_size - 1 * MiB;
++    hwaddr initrd = 0;
++    ssize_t initrd_size = 0;
++    void *fdt;
++    int fdt_size;
++
++    if (load_elf(machine->kernel_filename, NULL, cpu_mips_kseg0_to_phys,
++                 NULL, &rtl_direct.entry, &low, &high, NULL, ELFDATA2MSB,
++                 EM_MIPS, 1, 0) < 0) {
++        error_report("rtl8196e: cannot load kernel ELF %s",
++                     machine->kernel_filename);
++        exit(1);
++    }
++    rtl_direct.on = true;
++    if (!machine->dtb) {
++        if (machine->initrd_filename ||
++            (machine->kernel_cmdline && machine->kernel_cmdline[0])) {
++            error_report("rtl8196e: -initrd and -append need -dtb");
++            exit(1);
++        }
++        return;
++    }
++    fdt = load_device_tree(machine->dtb, &fdt_size);
++    if (!fdt) {
++        error_report("rtl8196e: cannot load devicetree %s", machine->dtb);
++        exit(1);
++    }
++    top -= ROUND_UP(fdt_size + 4 * KiB, 64 * KiB);
++    rtl_direct.dtb = top;
++    if (machine->initrd_filename) {
++        initrd_size = get_image_size(machine->initrd_filename, NULL);
++        if (initrd_size < 0) {
++            error_report("rtl8196e: cannot read initrd %s",
++                         machine->initrd_filename);
++            exit(1);
++        }
++        initrd = QEMU_ALIGN_DOWN(top - initrd_size, 64 * KiB);
++        if (initrd <= cpu_mips_kseg0_to_phys(NULL, high)) {
++            error_report("rtl8196e: initrd does not fit above the kernel");
++            exit(1);
++        }
++        load_image_targphys(machine->initrd_filename, initrd, initrd_size,
++                            &error_fatal);
++    }
++    qemu_fdt_add_path(fdt, "/chosen");
++    if (machine->kernel_cmdline && machine->kernel_cmdline[0]) {
++        qemu_fdt_setprop_string(fdt, "/chosen", "bootargs",
++                                machine->kernel_cmdline);
++    }
++    if (initrd_size) {
++        qemu_fdt_setprop_cell(fdt, "/chosen", "linux,initrd-start", initrd);
++        qemu_fdt_setprop_cell(fdt, "/chosen", "linux,initrd-end",
++                              initrd + initrd_size);
++    }
++    fdt_pack(fdt);
++    rom_add_blob_fixed("dtb", fdt, fdt_totalsize(fdt), rtl_direct.dtb);
++    g_free(fdt);
+ }
+ 
+ static void rtl8196e_init(MachineState *machine)
+@@ -718,8 +815,8 @@ static void rtl8196e_init(MachineState *machine)
+     RtlRegs *gpio;
+     int i;
+ 
+-    if (!rtl_flash_path) {
+-        error_report("rtl8196e: -M rtl8196e,flash=FILE is required");
++    if (!rtl_flash_path && !machine->kernel_filename) {
++        error_report("rtl8196e: -M rtl8196e,flash=FILE or -kernel is required");
+         exit(1);
+     }
+ 
+@@ -768,12 +865,12 @@ static void rtl8196e_init(MachineState *machine)
+     memory_region_add_subregion(sys, 0x18002000, &uart->mr);
+ 
+     /* SPI NOR */
+-    spi->fd = open(rtl_flash_path, O_RDWR);
+-    if (spi->fd < 0) {
++    spi->fd = rtl_flash_path ? open(rtl_flash_path, O_RDWR) : -1;
++    if (rtl_flash_path && spi->fd < 0) {
+         error_report("rtl8196e: cannot open flash %s", rtl_flash_path);
+         exit(1);
+     }
+-    spi->size = lseek(spi->fd, 0, SEEK_END);
++    spi->size = spi->fd < 0 ? 4 * MiB : lseek(spi->fd, 0, SEEK_END);
+     if (spi->size != 4 * MiB && spi->size != 8 * MiB &&
+         spi->size != 16 * MiB) {
+         error_report("rtl8196e: flash must be 4, 8 or 16 MiB");
+@@ -782,7 +879,9 @@ static void rtl8196e_init(MachineState *machine)
+     memory_region_init_rom_device(&spi->rom, NULL, &rom_ops, spi, "flash",
+                                   spi->size, &error_fatal);
+     spi->buf = memory_region_get_ram_ptr(&spi->rom);
+-    if (pread(spi->fd, spi->buf, spi->size, 0) != spi->size) {
++    if (spi->fd < 0) {
++        memset(spi->buf, 0xff, spi->size);
++    } else if (pread(spi->fd, spi->buf, spi->size, 0) != spi->size) {
+         error_report("rtl8196e: cannot read flash");
+         exit(1);
+     }
+@@ -800,6 +899,10 @@ static void rtl8196e_init(MachineState *machine)
+     gpio->on_write = gpio_write;
+ 
+     rtl8196e_nic_init(sys, intc->in[15], rtl_lanport, rtl_cable);
++
++    if (machine->kernel_filename) {
++        rtl_load_direct(machine);
++    }
+ }
+ 
+ static char *rtl_get_flash(Object *obj, Error **errp)
+-- 
+2.54.0 (Apple Git-157)
+

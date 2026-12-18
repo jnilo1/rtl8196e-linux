@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// TOTOLINK N302R Plus (PCB 04213B): RTL8196E, RTL8192ER on PCIe (out-of-tree rtl8192cd), 4 MiB SPI NOR,
+// 32 MiB SDRAM. On jnilo1's rtl8196e.dts (files-6.18), without the Lidl board's EFR32 bridge, uart1,
+// LED/GPIO names and its own bootloader's reserved pages: this board keeps the stock Realtek bootloader.
+/dts-v1/;
+#include <dt-bindings/gpio/gpio.h>
+#include "rtl819x.dtsi"
+
+/ {
+	compatible = "totolink,n302r-plus", "realtek,rtl8196e", "realtek,rtl819x-soc";
+	model = "TOTOLINK N302R Plus";
+
+	chosen {
+		/* mtdblock3 = the squashfs after the 4 KiB v3 stub; /init arms the U3b parachute first */
+		bootargs = "console=ttyS0,38400 root=/dev/mtdblock3 rootfstype=squashfs init=/init panic=5";
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x00000000 0x02000000>;
+	};
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&gpio0 {
+	status = "okay";
+};
+
+&watchdog {
+	status = "okay";
+};
+
+&spi0 {
+	status = "okay";
+
+	flash@0 {
+		compatible = "jedec,spi-nor";
+		reg = <0>;
+		spi-max-frequency = <25000000>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/* bootloader, hw settings (MACs, RF calibration at 0x6000), configs */
+			partition@0 {
+				label = "boot";
+				reg = <0x000000 0x010000>;
+				read-only;
+			};
+
+			/* stock w6cg web pages, kept for the TFTP recovery */
+			partition@10000 {
+				label = "web";
+				reg = <0x010000 0x050000>;
+				read-only;
+			};
+
+			/* cr6c header + zboot; writable only for the parachute's first sector */
+			partition@60000 {
+				label = "kernel";
+				reg = <0x060000 0x120000>;
+			};
+
+			/* squashfs v4 after the bootloader's 4 KiB v3 stub at 0x180000 */
+			partition@181000 {
+				label = "rootfs";
+				reg = <0x181000 0x27f000>;
+				read-only;
+			};
+		};
+	};
+};
+
+&ethernet {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/* Stock vlanconfig[] (stock kernel at 0x803420c4): WAN eth1 = port 0, LAN = ports 1-4. The ASIC
+	 * switches the LAN jacks itself (VLAN 1, FID 0); WAN is VLAN 2, FID 1, and never meets them. */
+	interface@0 {
+		reg = <0>;
+		ifname = "eth0";
+		vlan-id = <1>;
+		member-ports = <0x1e>;
+		untag-ports = <0x1e>;
+		mtu = <1500>;
+	};
+
+	interface@1 {
+		reg = <1>;
+		ifname = "eth1";
+		vlan-id = <2>;
+		member-ports = <0x01>;
+		untag-ports = <0x01>;
+		mtu = <1500>;
+	};
+};

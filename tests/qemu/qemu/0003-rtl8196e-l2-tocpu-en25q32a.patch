@@ -1,0 +1,117 @@
+From bab5c97a5fa5078bbf0f5ec8668dace3e897a2ad Mon Sep 17 00:00:00 2001
+From: emu <emu@localhost>
+Date: Sun, 13 Dec 2026 02:32:15 +0400
+Subject: [PATCH] hw/mips/rtl8196e: only NETIF and toCPU L2 MACs reach the CPU;
+ EN25Q32A (64 KiB erase on 6.18) by default
+
+---
+ hw/mips/rtl8196e.c     |  7 +++++--
+ hw/mips/rtl8196e_nic.c | 46 ++++++++++++++++++++++++++++++++++++++++--
+ 2 files changed, 49 insertions(+), 4 deletions(-)
+
+diff --git a/hw/mips/rtl8196e.c b/hw/mips/rtl8196e.c
+index 2032594..6da39ff 100644
+--- a/hw/mips/rtl8196e.c
++++ b/hw/mips/rtl8196e.c
+@@ -2,7 +2,7 @@
+  * Realtek RTL8196E SoC (TOTOLINK N302R Plus): boots the real 4 MiB SPI NOR
+  * image from the reset vector through the stock bootloader.
+  *
+- *   -M rtl8196e,flash=FILE[,jedec=0xc22016][,lanport=4][,p0=NETDEV]..[,p4=NETDEV]
++ *   -M rtl8196e,flash=FILE[,jedec=0x1c3016][,lanport=4][,p0=NETDEV]..[,p4=NETDEV]
+  *
+  * Register-level sources: jnilo1/rtl8196e-gateway (6.18 drivers, DTS and the
+  * reworked btcode) and the Realtek SDK 3.4.9.3 (2.6.30 BSP), plus the stock
+@@ -36,7 +36,10 @@
+ #define BUS_HZ          200000000ULL
+ 
+ static char *rtl_flash_path;
+-static uint32_t rtl_jedec = 0xc22016;   /* MX25L3205D-class 4 MiB part */
++/* EN25Q32A-class 4 MiB part. The unit's chip, by elimination: 6.18 gave it 64 KiB erase blocks (13 Dec), and of the
++ * 4 MiB parts the stock kernel's flash table names, only EN25Q32A (0x1c3016, 6.18's en25q32b) and S25FL032A lack
++ * SECT_4K in 6.18's spi-nor; stock erases it in 4 KiB sectors. */
++static uint32_t rtl_jedec = 0x1c3016;
+ static bool rtl_wdt_fired;
+ static uint32_t rtl_lanport = 4;
+ static char *rtl_cable[5];              /* pN=ID: -netdev ID is a cable in switch port N */
+diff --git a/hw/mips/rtl8196e_nic.c b/hw/mips/rtl8196e_nic.c
+index 9aa8054..157cf2c 100644
+--- a/hw/mips/rtl8196e_nic.c
++++ b/hw/mips/rtl8196e_nic.c
+@@ -8,7 +8,8 @@
+  *   on MDIO, and port status with only the host port linked.
+  * - ASIC tables (0x1b000000): plain memory; SWTACR writes TCR0..7 into it.
+  *
+- * Not modelled: L2/VLAN forwarding, hardware NAT, ports without a cable.
++ * Not modelled: L2/VLAN forwarding, hardware NAT, ports without a cable. Modelled: which frames the
++ * ASIC passes up to the CPU (nic_to_cpu: the L2 table's toCPU entries).
+  * The -nic cable sits in machine property lanport (default 4, a LAN port in
+  * the stock VLAN map); pN=ID puts the -netdev ID in port N as another cable
+  * (p0 is the stock WAN jack). A frame the CPU sends reaches every cable whose
+@@ -49,6 +50,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(RtlNic, RTL8196E_NIC)
+ #define IP_MBUF_RUNOUT  (1u << 16)
+ #define IP_PKT_RUNOUT0  (1u << 17)
+ 
++#define FFCR            0x4428
++#define EN_UNUNICAST_TOCPU (1u << 1)
++
+ #define DESC_OWN        1u      /* 1 = switch core owns it */
+ #define DESC_WRAP       2u
+ 
+@@ -192,6 +196,44 @@ static uint16_t port_pvid(RtlNic *s, uint32_t port)
+     return (port & 1) ? (r >> 16) & 0xfff : r & 0xfff;
+ }
+ 
++/* What the ASIC hands the CPU from a port: broadcast and multicast, unicast to a valid NETIF entry's MAC (stock
++ * 2.6.30 relies on that: it writes no L2 entry for its own MAC), and unicast to a MAC with a toCPU entry in the L2 table (4-way rows, row = XOR of the MAC bytes and the FID hash; word 0 = MAC bytes 1..4, word 1 = byte 0,
++ * toCPU bit 17, FID bits 24:23), unless FFCR traps unknown unicast. 6.18's rtl8196e-eth writes both for eth0's
++ * MAC only, so a bridge that takes another MAC goes deaf to unicast (U5 on the unit, 13 Dec). */
++static bool nic_to_cpu(RtlNic *s, const uint8_t *da)
++{
++    static const uint8_t fid_hash[4] = { 0x00, 0x0f, 0xf0, 0xff };
++    uint8_t *t = memory_region_get_ram_ptr(&s->tbl);
++    uint32_t fid, way, row, w1;
++
++    if ((da[0] & 1) || (s->sw_regs[FFCR / 4] & EN_UNUNICAST_TOCPU)) {
++        return true;
++    }
++    for (way = 0; way < 8; way++) {         /* NETIF table (type 4): the gateway MACs */
++        uint8_t *e = t + 0x40000 + (way << 5);
++        uint64_t mac = ((uint64_t)ldl_be_p(e + 4) << 19 | ldl_be_p(e) >> 13) & 0xffffffffffffULL;
++
++        if ((ldl_be_p(e) & 1) && mac == ((uint64_t)lduw_be_p(da) << 32 | ldl_be_p(da + 2))) {
++            return true;
++        }
++    }
++    for (fid = 0; fid < 4; fid++) {
++        row = (da[0] ^ da[1] ^ da[2] ^ da[3] ^ da[4] ^ da[5] ^ fid_hash[fid]) & 0xff;
++        for (way = 0; way < 4; way++) {
++            uint8_t *e = t + ((row << 2 | way) << 5);
++
++            w1 = ldl_be_p(e + 4);
++            if ((w1 & (1u << 17)) && ((w1 >> 23) & 3) == fid && (w1 & 0xff) == da[0] &&
++                ldl_be_p(e) == ldl_be_p(da + 1)) {
++                return true;
++            }
++        }
++    }
++    qemu_log_mask(LOG_GUEST_ERROR, "nic: unicast to %02x:%02x:%02x:%02x:%02x:%02x has no toCPU L2 entry, "
++                  "not passed to the CPU\n", da[0], da[1], da[2], da[3], da[4], da[5]);
++    return false;
++}
++
+ static uint32_t nc_port(RtlNic *s, NetClientState *nc)
+ {
+     NICState *n = qemu_get_nic(nc);
+@@ -223,7 +265,7 @@ static ssize_t nic_receive(NetClientState *nc, const uint8_t *buf,
+     size_t len = MIN(size, sizeof(frame) - 4);
+     uint32_t port = nc_port(s, nc);
+ 
+-    if (!nic_can_receive(nc)) {
++    if (!nic_can_receive(nc) || size < 6 || !nic_to_cpu(s, buf)) {
+         return size;
+     }
+     pent = rd32(pr + 4 * s->rx_idx);
+-- 
+2.54.0 (Apple Git-157)
+

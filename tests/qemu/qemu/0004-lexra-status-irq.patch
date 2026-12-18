@@ -1,0 +1,30 @@
+From c60dd27482015e69b14bbf6f8650868f7a2e97ff Mon Sep 17 00:00:00 2001
+From: emu <emu@localhost>
+Date: Tue, 15 Dec 2026 04:57:41 +0400
+Subject: [PATCH] target/mips: check interrupts after Lexra mtc0 Status
+
+DISAS_STOP can chain straight into a cached block. Return to the CPU
+loop as the regular MIPS Status write does, so a pending interrupt
+can be delivered before the guest disables IEc again.
+---
+ target/mips/tcg/translate.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/target/mips/tcg/translate.c b/target/mips/tcg/translate.c
+index 8cb416b..f215820 100644
+--- a/target/mips/tcg/translate.c
++++ b/target/mips/tcg/translate.c
+@@ -15119,6 +15119,13 @@ static bool decode_lexra(CPUMIPSState *env, DisasContext *ctx)
+             } else {
+                 gen_helper_lexra_mtlxc0(tcg_env, t0, tcg_constant_i32(rd));
+             }
++            if (rs == 0x04 && rd == 12) {
++                /* Like MIPS mtc0 Status, recheck pending IRQs before
++                 * chaining to a block that can disable them again. */
++                gen_save_pc(ctx->base.pc_next + 4);
++                ctx->base.is_jmp = DISAS_EXIT;
++                return true;
++            }
+             ctx->base.is_jmp = DISAS_STOP;
+             return true;
+         }

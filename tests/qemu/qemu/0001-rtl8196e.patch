@@ -1,0 +1,2246 @@
+From dfa53f1cdcb2bf35e1af7aa1429d7fab25123a46 Mon Sep 17 00:00:00 2001
+From: emu <emu@localhost>
+Date: Fri, 11 Dec 2026 04:41:07 +0400
+Subject: [PATCH] target/mips, hw/mips: Lexra RLX4181 CPU and the RTL8196E
+ machine
+
+Lexra mode (-cpu rlx4181): R3000 exceptions, rfe and TLB, Lexra CP0/CP3
+and vectored LOPI interrupts, Reserved Instruction on the MIPS32
+opcodes the core lacks. rtl8196e board: SPI NOR on a file, UART0, intc,
+timers, watchdog, and the 865x switch CPU port for one host link.
+---
+ hw/mips/Kconfig                       |   7 +
+ hw/mips/meson.build                   |   1 +
+ hw/mips/mips_int.c                    |  16 +-
+ hw/mips/rtl8196e.c                    | 878 ++++++++++++++++++++++++++
+ hw/mips/rtl8196e_nic.c                | 467 ++++++++++++++
+ include/hw/mips/rtl8196e.h            |  14 +
+ target/mips/cpu-defs.c.inc            |  26 +
+ target/mips/cpu.c                     |   5 +
+ target/mips/cpu.h                     |  14 +
+ target/mips/internal.h                |   9 +
+ target/mips/mips-defs.h               |   2 +
+ target/mips/tcg/system/lexra_helper.c | 410 ++++++++++++
+ target/mips/tcg/system/meson.build    |   1 +
+ target/mips/tcg/system/tlb_helper.c   |  12 +
+ target/mips/tcg/system_helper.h.inc   |   8 +
+ target/mips/tcg/translate.c           | 126 ++++
+ 16 files changed, 1992 insertions(+), 4 deletions(-)
+ create mode 100644 hw/mips/rtl8196e.c
+ create mode 100644 hw/mips/rtl8196e_nic.c
+ create mode 100644 include/hw/mips/rtl8196e.h
+ create mode 100644 target/mips/tcg/system/lexra_helper.c
+
+diff --git a/hw/mips/Kconfig b/hw/mips/Kconfig
+index b59cb2f..9687fc0 100644
+--- a/hw/mips/Kconfig
++++ b/hw/mips/Kconfig
+@@ -86,3 +86,10 @@ config MIPS_BOSTON
+ 
+ config FW_CFG_MIPS
+     bool
++
++config RTL8196E
++    bool
++    default y
++    depends on MIPS && !MIPS64
++    select SERIAL_MM
++    select UNIMP
+diff --git a/hw/mips/meson.build b/hw/mips/meson.build
+index 390f0fd..f2c7f50 100644
+--- a/hw/mips/meson.build
++++ b/hw/mips/meson.build
+@@ -8,6 +8,7 @@ mips_ss.add(when: 'CONFIG_MIPS_CPS', if_true: files('cps.c'))
+ 
+ if 'CONFIG_TCG' in config_all_accel
+ mips_ss.add(when: 'CONFIG_JAZZ', if_true: files('jazz.c'))
++mips_ss.add(when: 'CONFIG_RTL8196E', if_true: files('rtl8196e.c', 'rtl8196e_nic.c'))
+ mips_ss.add(when: 'CONFIG_FULOONG', if_true: files('fuloong2e.c'))
+ mips_ss.add(when: 'CONFIG_MIPS_BOSTON', if_true: files('boston.c'))
+ endif
+diff --git a/hw/mips/mips_int.c b/hw/mips/mips_int.c
+index 26e7dd6..ee40b9a 100644
+--- a/hw/mips/mips_int.c
++++ b/hw/mips/mips_int.c
+@@ -31,19 +31,26 @@ static void cpu_mips_irq_request(void *opaque, int irq, int level)
+     CPUMIPSState *env = &cpu->env;
+     CPUState *cs = CPU(cpu);
+ 
+-    if (irq < 0 || irq > 7) {
++    if (irq < 0 || irq > 15) {
+         return;
+     }
+ 
+     BQL_LOCK_GUARD();
+ 
+-    if (level) {
++    if (irq >= 8) {
++        /* Lexra IP8..IP15: ECAUSE bits 16..23, vectored through INTVEC */
++        if (level) {
++            env->lexra.lopi |= 1 << (irq - 8);
++        } else {
++            env->lexra.lopi &= ~(1 << (irq - 8));
++        }
++    } else if (level) {
+         env->CP0_Cause |= 1 << (irq + CP0Ca_IP);
+     } else {
+         env->CP0_Cause &= ~(1 << (irq + CP0Ca_IP));
+     }
+ 
+-    if (env->CP0_Cause & CP0Ca_IP_mask) {
++    if ((env->CP0_Cause & CP0Ca_IP_mask) || env->lexra.lopi) {
+         cpu_interrupt(cs, CPU_INTERRUPT_HARD);
+     } else {
+         cpu_reset_interrupt(cs, CPU_INTERRUPT_HARD);
+@@ -56,9 +63,10 @@ void cpu_mips_irq_init_cpu(MIPSCPU *cpu)
+     qemu_irq *qi;
+     int i;
+ 
+-    qi = qemu_allocate_irqs(cpu_mips_irq_request, cpu, 8);
++    qi = qemu_allocate_irqs(cpu_mips_irq_request, cpu, 16);
+     for (i = 0; i < 8; i++) {
+         env->irq[i] = qi[i];
++        env->lopi_irq[i] = qi[8 + i];
+     }
+     g_free(qi);
+ }
+diff --git a/hw/mips/rtl8196e.c b/hw/mips/rtl8196e.c
+new file mode 100644
+index 0000000..6fc5143
+--- /dev/null
++++ b/hw/mips/rtl8196e.c
+@@ -0,0 +1,878 @@
++/*
++ * Realtek RTL8196E SoC (TOTOLINK N302R Plus): boots the real 4 MiB SPI NOR
++ * image from the reset vector through the stock bootloader.
++ *
++ *   -M rtl8196e,flash=FILE[,jedec=0xc22016][,lanport=4]
++ *
++ * Register-level sources: jnilo1/rtl8196e-gateway (6.18 drivers, DTS and the
++ * reworked btcode) and the Realtek SDK 3.4.9.3 (2.6.30 BSP), plus the stock
++ * bootloader disassembly. See docs/emulator.md in openwrt-totolink-n302r for what
++ * is modelled and what is faked.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/units.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "qemu/error-report.h"
++#include "qapi/error.h"
++#include "hw/core/clock.h"
++#include "hw/core/boards.h"
++#include "hw/core/irq.h"
++#include "hw/core/sysbus.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/char/serial.h"
++#include "hw/char/serial-mm.h"
++#include "hw/misc/unimp.h"
++#include "hw/mips/rtl8196e.h"
++#include "system/address-spaces.h"
++#include "system/reset.h"
++#include "system/runstate.h"
++#include "system/system.h"
++#include "target/mips/cpu.h"
++
++#define BUS_HZ          200000000ULL
++
++static char *rtl_flash_path;
++static uint32_t rtl_jedec = 0xc22016;   /* MX25L3205D-class 4 MiB part */
++static bool rtl_wdt_fired;
++static uint32_t rtl_lanport = 4;
++static uint32_t rtl_gpio_in = 0xffffffff;  /* PABCD input levels (A5 = reset button, active low) */
++static FILE *rtl_gpio_trace;
++
++/* ------------------------------------------------------------------ */
++/* Interrupt controller: GIMR, GISR, IRR0..3 route source -> IP2..IP15 */
++
++typedef struct {
++    MemoryRegion mr;
++    uint32_t gimr, irr[4], level;
++    qemu_irq cpu_ip[8], lopi[8];
++    qemu_irq *in;
++} RtlIntc;
++
++static void intc_update(RtlIntc *s)
++{
++    uint32_t pend = s->level & s->gimr;
++    uint32_t ip = 0, lo = 0;
++    int i;
++
++    for (i = 0; i < 32; i++) {
++        if (pend & (1u << i)) {
++            int r = (s->irr[i / 8] >> ((i % 8) * 4)) & 0xf;
++            if (r >= 8) {
++                lo |= 1 << (r - 8);
++            } else if (r >= 2) {
++                ip |= 1 << r;
++            }
++        }
++    }
++    for (i = 2; i < 8; i++) {
++        qemu_set_irq(s->cpu_ip[i], !!(ip & (1 << i)));
++    }
++    for (i = 0; i < 8; i++) {
++        qemu_set_irq(s->lopi[i], !!(lo & (1 << i)));
++    }
++}
++
++static void intc_set(void *opaque, int n, int level)
++{
++    RtlIntc *s = opaque;
++
++    if (level) {
++        s->level |= 1u << n;
++    } else {
++        s->level &= ~(1u << n);
++    }
++    intc_update(s);
++}
++
++static uint64_t intc_read(void *opaque, hwaddr addr, unsigned size)
++{
++    RtlIntc *s = opaque;
++
++    switch (addr) {
++    case 0x00:
++        return s->gimr;
++    case 0x04:
++        return s->level;
++    case 0x08 ... 0x14:
++        return s->irr[(addr - 8) / 4];
++    }
++    return 0;
++}
++
++static void intc_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
++{
++    RtlIntc *s = opaque;
++
++    switch (addr) {
++    case 0x00:
++        s->gimr = val;
++        break;
++    case 0x04:
++        /* W1C: every modelled source is level, so the bit stays while
++         * the source holds it */
++        break;
++    case 0x08 ... 0x14:
++        s->irr[(addr - 8) / 4] = val;
++        break;
++    }
++    intc_update(s);
++}
++
++static const MemoryRegionOps intc_ops = {
++    .read = intc_read,
++    .write = intc_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++/* ------------------------------------------------------------------ */
++/* Timer/counter 0 and 1, CDBR, watchdog (WDTCNR)                      */
++
++typedef struct {
++    MemoryRegion mr;
++    uint32_t data[2], ctrl, ir, cdbr, wdtcnr;
++    int64_t start[2];
++    QEMUTimer *t[2], *wdt;
++    qemu_irq irq[2];   /* intc sources 8, 9 */
++} RtlTimer;
++
++static uint64_t tc_rate(RtlTimer *s)
++{
++    uint32_t div = s->cdbr >> 16;
++
++    return BUS_HZ / (div ? div : 1);
++}
++
++static uint64_t tc_ticks_ns(RtlTimer *s, uint64_t ticks)
++{
++    return muldiv64(ticks, NANOSECONDS_PER_SECOND, tc_rate(s));
++}
++
++static bool tc_enabled(RtlTimer *s, int n)
++{
++    return s->ctrl & (n ? (1u << 29) : (1u << 31));
++}
++
++static uint32_t tc_period(RtlTimer *s, int n)
++{
++    uint32_t p = s->data[n] >> 4;
++
++    return p ? p : 1u << 28;
++}
++
++static void tc_update_irq(RtlTimer *s)
++{
++    qemu_set_irq(s->irq[0], (s->ir & (1u << 31)) && (s->ir & (1u << 29)));
++    qemu_set_irq(s->irq[1], (s->ir & (1u << 30)) && (s->ir & (1u << 28)));
++}
++
++static void tc_arm(RtlTimer *s, int n)
++{
++    if (!tc_enabled(s, n)) {
++        timer_del(s->t[n]);
++        return;
++    }
++    timer_mod(s->t[n], s->start[n] + tc_ticks_ns(s, tc_period(s, n)));
++}
++
++static void tc_restart(RtlTimer *s, int n)
++{
++    s->start[n] = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    tc_arm(s, n);
++}
++
++static void tc_expire(RtlTimer *s, int n)
++{
++    bool timer_mode = s->ctrl & (n ? (1u << 28) : (1u << 30));
++
++    s->ir |= n ? (1u << 28) : (1u << 29);
++    tc_update_irq(s);
++    if (timer_mode) {
++        s->start[n] += tc_ticks_ns(s, tc_period(s, n));
++        tc_arm(s, n);
++    }
++}
++
++static void tc0_cb(void *opaque) { tc_expire(opaque, 0); }
++static void tc1_cb(void *opaque) { tc_expire(opaque, 1); }
++
++static bool wdt_enabled(RtlTimer *s)
++{
++    return (s->wdtcnr >> 24) != 0xa5;
++}
++
++static void wdt_kick(RtlTimer *s)
++{
++    uint32_t sel = ((s->wdtcnr >> 21) & 3) | (((s->wdtcnr >> 17) & 3) << 2);
++
++    if (!wdt_enabled(s)) {
++        timer_del(s->wdt);
++        return;
++    }
++    timer_mod(s->wdt, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++              tc_ticks_ns(s, 1ULL << (15 + sel)));
++}
++
++static void wdt_cb(void *opaque)
++{
++    qemu_log("rtl8196e: watchdog expired, resetting\n");
++    rtl_wdt_fired = true;
++    qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++}
++
++static uint64_t tc_read(void *opaque, hwaddr addr, unsigned size)
++{
++    RtlTimer *s = opaque;
++    int n;
++
++    switch (addr) {
++    case 0x00:
++    case 0x04:
++        return s->data[addr / 4];
++    case 0x08:
++    case 0x0c:
++        n = (addr - 8) / 4;
++        if (!tc_enabled(s, n)) {
++            return 0;
++        }
++        return (muldiv64(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->start[n],
++                         tc_rate(s), NANOSECONDS_PER_SECOND) %
++                tc_period(s, n)) << 4;
++    case 0x10:
++        return s->ctrl;
++    case 0x14:
++        return s->ir;
++    case 0x18:
++        return s->cdbr;
++    case 0x1c:
++        return s->wdtcnr;
++    }
++    return 0;
++}
++
++static void tc_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
++{
++    RtlTimer *s = opaque;
++    uint32_t old;
++    int n;
++
++    switch (addr) {
++    case 0x00:
++    case 0x04:
++        n = addr / 4;
++        s->data[n] = val;
++        tc_restart(s, n);
++        break;
++    case 0x10:
++        old = s->ctrl;
++        s->ctrl = val;
++        for (n = 0; n < 2; n++) {
++            if (tc_enabled(s, n) && !(old & (n ? (1u << 29) : (1u << 31)))) {
++                tc_restart(s, n);
++            } else if (!tc_enabled(s, n)) {
++                timer_del(s->t[n]);
++            }
++        }
++        break;
++    case 0x14:
++        s->ir = (val & 0xc0000000) | (s->ir & ~val & 0x30000000);
++        tc_update_irq(s);
++        break;
++    case 0x18:
++        s->cdbr = val;
++        break;
++    case 0x1c:
++        old = s->wdtcnr;
++        qemu_log_mask(LOG_UNIMP, "wdt: WDTCNR <- 0x%08x\n", (uint32_t)val);
++        s->wdtcnr = (val & ~(1u << 23)) | (old & (1u << 20));
++        if ((val & (1u << 23)) || wdt_enabled(s) != ((old >> 24) != 0xa5) ||
++            ((val ^ old) & 0x00660000)) {
++            wdt_kick(s);
++        }
++        break;
++    }
++}
++
++static const MemoryRegionOps tc_ops = {
++    .read = tc_read,
++    .write = tc_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void tc_reset(void *opaque)
++{
++    RtlTimer *s = opaque;
++
++    timer_del(s->t[0]);
++    timer_del(s->t[1]);
++    timer_del(s->wdt);
++    s->data[0] = s->data[1] = s->ctrl = s->ir = 0;
++    s->cdbr = 0;
++    s->wdtcnr = 0xa5000000 | (rtl_wdt_fired ? (1u << 20) : 0);
++    tc_update_irq(s);
++}
++
++/* ------------------------------------------------------------------ */
++/* SPI NOR flash: controller at 0x1200, chip, and the read windows     */
++
++typedef struct {
++    MemoryRegion ctrl, rom, rom_alias;
++    uint8_t *buf;
++    uint32_t size;
++    int fd;
++    uint32_t sfcr, sfcr2, sfcsr;
++    /* chip state: one command per CS-low period */
++    bool cs;
++    uint8_t cmd;
++    int nbytes;          /* bytes clocked since CS low, including cmd */
++    uint32_t addr;
++    uint8_t sr;          /* status: WEL bit 1 */
++} RtlSpi;
++
++static void flash_sync(RtlSpi *s, uint32_t off, uint32_t len)
++{
++    if (s->fd >= 0 && pwrite(s->fd, s->buf + off, len, off) != len) {
++        error_report("rtl8196e: flash write-back failed");
++    }
++    memory_region_flush_rom_device(&s->rom, off, len);
++}
++
++static void flash_erase(RtlSpi *s, uint32_t addr, uint32_t len)
++{
++    addr &= ~(len - 1) & (s->size - 1);
++    if (!(s->sr & 2)) {
++        qemu_log_mask(LOG_GUEST_ERROR, "spi: erase without WREN\n");
++        return;
++    }
++    qemu_log_mask(LOG_UNIMP, "spi: erase 0x%06x+0x%x\n", addr, len);
++    memset(s->buf + addr, 0xff, len);
++    flash_sync(s, addr, len);
++    s->sr &= ~2;
++}
++
++static uint8_t flash_xfer(RtlSpi *s, uint8_t out)
++{
++    int i = s->nbytes++;
++    uint8_t in = 0xff;
++
++    if (i == 0) {
++        s->cmd = out;
++        s->addr = 0;
++        switch (out) {
++        case 0x06:
++            s->sr |= 2;
++            break;
++        case 0x04:
++            s->sr &= ~2;
++            break;
++        case 0xc7:
++        case 0x60:
++            flash_erase(s, 0, s->size);
++            break;
++        }
++        return 0xff;
++    }
++    switch (s->cmd) {
++    case 0x9f:
++        return rtl_jedec >> (8 * (3 - (i <= 3 ? i : 3)));
++    case 0x05:
++        return s->sr;
++    case 0x35:
++    case 0x15:
++        return 0;
++    case 0xab:
++    case 0x90:
++        if (i < 4) {
++            return 0xff;
++        }
++        return (i & 1) ? (rtl_jedec & 0xff) - 1 : rtl_jedec >> 16;
++    case 0x03: case 0x0b: case 0x3b: case 0x6b: case 0xbb: case 0xeb:
++    case 0x02: case 0x20: case 0x52: case 0xd8:
++        if (i <= 3) {
++            s->addr = (s->addr << 8) | out;
++            if (i == 3) {
++                s->addr &= s->size - 1;
++                switch (s->cmd) {
++                case 0x20:
++                    flash_erase(s, s->addr, 4 * KiB);
++                    break;
++                case 0x52:
++                    flash_erase(s, s->addr, 32 * KiB);
++                    break;
++                case 0xd8:
++                    flash_erase(s, s->addr, 64 * KiB);
++                    break;
++                }
++            }
++            return 0xff;
++        }
++        if (s->cmd == 0x02) {
++            if (s->sr & 2) {
++                s->buf[s->addr] &= out;
++                flash_sync(s, s->addr, 1);
++            }
++            s->addr = (s->addr & ~0xff) | ((s->addr + 1) & 0xff);
++            return 0xff;
++        }
++        if (s->cmd != 0x03 && i == 4) {
++            return 0xff;            /* one dummy byte for the fast reads */
++        }
++        in = s->buf[s->addr];
++        s->addr = (s->addr + 1) & (s->size - 1);
++        return in;
++    case 0x01:
++        return 0xff;
++    }
++    return in;
++}
++
++static void flash_cs(RtlSpi *s, bool low)
++{
++    if (s->cs && !low) {
++        if (s->cmd == 0x02 || s->cmd == 0x01) {
++            s->sr &= ~2;
++        }
++    }
++    if (low && !s->cs) {
++        s->nbytes = 0;
++    }
++    s->cs = low;
++}
++
++static uint64_t spi_read(void *opaque, hwaddr addr, unsigned size)
++{
++    RtlSpi *s = opaque;
++    uint32_t v = 0;
++    int len, i;
++
++    switch (addr) {
++    case 0x00:
++        return s->sfcr;
++    case 0x04:
++        return s->sfcr2;
++    case 0x08:
++        return s->sfcsr | (1u << 27);
++    case 0x0c:
++        len = ((s->sfcsr >> 28) & 3) + 1;
++        for (i = 0; i < len; i++) {
++            uint8_t b = s->cs ? flash_xfer(s, 0xff) : 0xff;
++            if (s->sfcr & (1u << 28)) {
++                v |= (uint32_t)b << (24 - 8 * i);
++            } else {
++                v |= (uint32_t)b << (8 * i);
++            }
++        }
++        return v;
++    }
++    return 0;
++}
++
++static void spi_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
++{
++    RtlSpi *s = opaque;
++    int len, i;
++
++    switch (addr) {
++    case 0x00:
++        s->sfcr = val;
++        break;
++    case 0x04:
++        s->sfcr2 = val;
++        break;
++    case 0x08:
++        s->sfcsr = val & ~(1u << 27);
++        /* chip 0 is selected while CSB0 (bit 31... as the code writes
++         * CSB(1)<<30 to select and CSB(3)<<30 to deselect) is low */
++        flash_cs(s, !(val & (1u << 31)));
++        break;
++    case 0x0c:
++        len = ((s->sfcsr >> 28) & 3) + 1;
++        for (i = 0; i < len; i++) {
++            uint8_t b = (s->sfcr & (1u << 27)) ? val >> (24 - 8 * i)
++                                                : val >> (8 * i);
++            if (s->cs) {
++                flash_xfer(s, b);
++            }
++        }
++        break;
++    }
++}
++
++static const MemoryRegionOps spi_ops = {
++    .read = spi_read,
++    .write = spi_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void rom_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
++{
++    qemu_log_mask(LOG_GUEST_ERROR, "rtl8196e: write to flash window 0x%"
++                  HWADDR_PRIx "\n", addr);
++}
++
++static const MemoryRegionOps rom_ops = {
++    .write = rom_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++};
++
++/* ------------------------------------------------------------------ */
++/* UART0: a 16550 whose registers sit in byte 0 of each 32-bit word,    */
++/* written either as bytes or as words with the byte in bits 31:24.     */
++
++typedef struct {
++    MemoryRegion mr;
++    MemoryRegion *inner;
++} RtlUart;
++
++static uint64_t uart_read(void *opaque, hwaddr addr, unsigned size)
++{
++    RtlUart *s = opaque;
++    uint64_t v = 0;
++
++    if (addr & 3) {
++        qemu_log_mask(LOG_GUEST_ERROR, "uart0: %u-byte read at +0x%02x\n",
++                      size, (unsigned)addr);
++        return 0;
++    }
++    memory_region_dispatch_read(s->inner, addr, &v, MO_8,
++                                MEMTXATTRS_UNSPECIFIED);
++    return size == 4 ? v << 24 : v;
++}
++
++static void uart_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
++{
++    RtlUart *s = opaque;
++
++    if (addr & 3) {
++        qemu_log_mask(LOG_GUEST_ERROR, "uart0: %u-byte write 0x%x at +0x%02x\n",
++                      size, (unsigned)val, (unsigned)addr);
++        return;
++    }
++    memory_region_dispatch_write(s->inner, addr,
++                                 size == 4 ? (val >> 24) & 0xff : val & 0xff,
++                                 MO_8, MEMTXATTRS_UNSPECIFIED);
++}
++
++static const MemoryRegionOps uart_ops = {
++    .read = uart_read,
++    .write = uart_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 4 },
++    .impl = { .min_access_size = 1, .max_access_size = 4 },
++};
++
++/* ------------------------------------------------------------------ */
++/* Plain register files: system controller, memory controller, GPIO    */
++
++typedef struct {
++    MemoryRegion mr;
++    const char *name;
++    uint32_t *regs;
++    const uint32_t *init;
++    unsigned n;
++    void (*on_write)(void *s, hwaddr addr, uint32_t old, uint32_t val);
++    uint32_t (*on_read)(void *s, hwaddr addr, uint32_t val);
++} RtlRegs;
++
++static uint64_t regs_read(void *opaque, hwaddr addr, unsigned size)
++{
++    RtlRegs *s = opaque;
++    uint32_t v = s->regs[(addr / 4) % s->n];
++
++    if (s->on_read) {
++        v = s->on_read(s, addr & ~3u, v);
++    }
++    if (size == 4) {
++        return v;
++    }
++    return (v >> (8 * (4 - size - (addr & 3)))) & ((1ull << (8 * size)) - 1);
++}
++
++static void regs_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
++{
++    RtlRegs *s = opaque;
++    uint32_t *r = &s->regs[(addr / 4) % s->n];
++    uint32_t old = *r;
++
++    if (size == 4) {
++        *r = val;
++    } else {
++        int sh = 8 * (4 - size - (addr & 3));
++        uint32_t m = ((1ull << (8 * size)) - 1) << sh;
++        *r = (old & ~m) | ((val << sh) & m);
++    }
++    qemu_log_mask(LOG_UNIMP, "%s: [0x%03x] 0x%08x -> 0x%08x\n", s->name,
++                  (unsigned)addr & ~3u, old, *r);
++    if (s->on_write) {
++        s->on_write(s, addr & ~3u, old, *r);
++    }
++}
++
++static const MemoryRegionOps regs_ops = {
++    .read = regs_read,
++    .write = regs_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 4 },
++    .impl = { .min_access_size = 1, .max_access_size = 4 },
++};
++
++static void regs_reset(void *opaque)
++{
++    RtlRegs *s = opaque;
++
++    memset(s->regs, 0, s->n * 4);
++    if (s->init) {
++        memcpy(s->regs, s->init, s->n * 4);
++    }
++}
++
++static RtlRegs *regs_new(const char *name, hwaddr base, unsigned bytes,
++                         const uint32_t *init)
++{
++    RtlRegs *s = g_new0(RtlRegs, 1);
++
++    s->name = name;
++    s->n = bytes / 4;
++    s->regs = g_new0(uint32_t, s->n);
++    s->init = init;
++    memory_region_init_io(&s->mr, NULL, &regs_ops, s, name, bytes);
++    memory_region_add_subregion(get_system_memory(), base, &s->mr);
++    regs_reset(s);
++    qemu_register_reset(regs_reset, s);
++    return s;
++}
++
++/* System controller defaults seen by the stock bootloader */
++static uint32_t sysc_init[0x1000 / 4] = {
++    [0x00 / 4] = 0x8196e000,   /* chip id, checked by stage 1 */
++    [0x08 / 4] = 0x00000400,   /* HW strap: bits 12:10 DRAM clock index */
++};
++
++/* GPIO: inputs idle high (buttons not pressed, active low) */
++static uint32_t gpio_init[0x100 / 4] = {
++    [0x0c / 4] = 0xffffffff,
++    [0x28 / 4] = 0xffffffff,
++};
++
++/* PABCD_DAT reads the output latch on DIR=1 pins and the gpio-in levels on inputs */
++static uint32_t gpio_read(void *opaque, hwaddr addr, uint32_t v)
++{
++    RtlRegs *s = opaque;
++    uint32_t dir = s->regs[0x08 / 4];
++
++    return addr == 0x0c ? (v & dir) | (rtl_gpio_in & ~dir) : v;
++}
++
++/* gpio-trace=FILE: "<host clock ns> <physical address> <value>" per changed GPIO or pin-mux register, for LED and
++ * button tests */
++static void trace_reg(hwaddr pa, uint32_t old, uint32_t val)
++{
++    if (rtl_gpio_trace && old != val) {
++        fprintf(rtl_gpio_trace, "%" PRId64 " 0x%08x 0x%08x\n",
++                qemu_clock_get_ns(QEMU_CLOCK_HOST), (unsigned)pa, val);
++        fflush(rtl_gpio_trace);
++    }
++}
++
++static void gpio_write(void *opaque, hwaddr addr, uint32_t old, uint32_t val)
++{
++    trace_reg(0x18003500 + addr, old, val);
++}
++
++/* PIN_MUX_SEL (0x40) and PIN_MUX_SEL_2 (0x44, the LAN/WAN LED pads: 00 switch LED, 11 GPIO B2..B6) */
++static void sysc_write(void *opaque, hwaddr addr, uint32_t old, uint32_t val)
++{
++    if (addr == 0x40 || addr == 0x44) {
++        trace_reg(0x18000000 + addr, old, val);
++    }
++}
++
++/* ------------------------------------------------------------------ */
++
++static void main_cpu_reset(void *opaque)
++{
++    cpu_reset(CPU(opaque));
++}
++
++static void rtl8196e_init(MachineState *machine)
++{
++    MemoryRegion *sys = get_system_memory();
++    Clock *cpuclk;
++    MIPSCPU *cpu;
++    CPUMIPSState *env;
++    RtlIntc *intc = g_new0(RtlIntc, 1);
++    RtlTimer *tc = g_new0(RtlTimer, 1);
++    RtlSpi *spi = g_new0(RtlSpi, 1);
++    RtlUart *uart = g_new0(RtlUart, 1);
++    DeviceState *dev;
++    RtlRegs *gpio;
++    int i;
++
++    if (!rtl_flash_path) {
++        error_report("rtl8196e: -M rtl8196e,flash=FILE is required");
++        exit(1);
++    }
++
++    cpuclk = clock_new(OBJECT(machine), "cpu-refclk");
++    clock_set_hz(cpuclk, 400000000);
++    cpu = mips_cpu_create_with_clock(machine->cpu_type, cpuclk, true);
++    env = &cpu->env;
++    cpu_mips_irq_init_cpu(cpu);
++    qemu_register_reset(main_cpu_reset, cpu);
++
++    /* Everything not modelled logs under -d unimp and reads as zero */
++    create_unimplemented_device("rtl8196e.bus", 0, 0x20000000);
++
++    memory_region_add_subregion(sys, 0, machine->ram);
++
++    /* Interrupt controller */
++    intc->in = qemu_allocate_irqs(intc_set, intc, 32);
++    for (i = 0; i < 8; i++) {
++        intc->cpu_ip[i] = env->irq[i];
++        intc->lopi[i] = env->lopi_irq[i];
++    }
++    memory_region_init_io(&intc->mr, NULL, &intc_ops, intc, "intc", 0x100);
++    memory_region_add_subregion(sys, 0x18003000, &intc->mr);
++
++    /* Timers and watchdog */
++    tc->t[0] = timer_new_ns(QEMU_CLOCK_VIRTUAL, tc0_cb, tc);
++    tc->t[1] = timer_new_ns(QEMU_CLOCK_VIRTUAL, tc1_cb, tc);
++    tc->wdt = timer_new_ns(QEMU_CLOCK_VIRTUAL, wdt_cb, NULL);
++    tc->irq[0] = intc->in[8];
++    tc->irq[1] = intc->in[9];
++    memory_region_init_io(&tc->mr, NULL, &tc_ops, tc, "timer", 0x20);
++    memory_region_add_subregion(sys, 0x18003100, &tc->mr);
++    tc_reset(tc);
++    qemu_register_reset(tc_reset, tc);
++
++    /* UART0 */
++    dev = qdev_new(TYPE_SERIAL_MM);
++    qdev_prop_set_uint8(dev, "regshift", 2);
++    qdev_prop_set_uint32(dev, "baudbase", 200000000 / 16);
++    qdev_prop_set_chr(dev, "chardev", serial_hd(0));
++    qdev_prop_set_uint8(dev, "endianness", DEVICE_BIG_ENDIAN);
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
++    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, intc->in[12]);
++    uart->inner = sysbus_mmio_get_region(SYS_BUS_DEVICE(dev), 0);
++    memory_region_init_io(&uart->mr, NULL, &uart_ops, uart, "uart0", 0x100);
++    memory_region_add_subregion(sys, 0x18002000, &uart->mr);
++
++    /* SPI NOR */
++    spi->fd = open(rtl_flash_path, O_RDWR);
++    if (spi->fd < 0) {
++        error_report("rtl8196e: cannot open flash %s", rtl_flash_path);
++        exit(1);
++    }
++    spi->size = lseek(spi->fd, 0, SEEK_END);
++    if (spi->size != 4 * MiB && spi->size != 8 * MiB &&
++        spi->size != 16 * MiB) {
++        error_report("rtl8196e: flash must be 4, 8 or 16 MiB");
++        exit(1);
++    }
++    memory_region_init_rom_device(&spi->rom, NULL, &rom_ops, spi, "flash",
++                                  spi->size, &error_fatal);
++    spi->buf = memory_region_get_ram_ptr(&spi->rom);
++    if (pread(spi->fd, spi->buf, spi->size, 0) != spi->size) {
++        error_report("rtl8196e: cannot read flash");
++        exit(1);
++    }
++    memory_region_add_subregion(sys, 0x1d000000, &spi->rom);
++    memory_region_init_alias(&spi->rom_alias, NULL, "flash.boot", &spi->rom,
++                             0, 4 * MiB);
++    memory_region_add_subregion(sys, 0x1fc00000, &spi->rom_alias);
++    memory_region_init_io(&spi->ctrl, NULL, &spi_ops, spi, "spi", 0x20);
++    memory_region_add_subregion(sys, 0x18001200, &spi->ctrl);
++
++    regs_new("sysc", 0x18000000, 0x1000, sysc_init)->on_write = sysc_write;
++    regs_new("memc", 0x18001000, 0x200, NULL);
++    gpio = regs_new("gpio", 0x18003500, 0x100, gpio_init);
++    gpio->on_read = gpio_read;
++    gpio->on_write = gpio_write;
++
++    rtl8196e_nic_init(sys, intc->in[15], rtl_lanport);
++}
++
++static char *rtl_get_flash(Object *obj, Error **errp)
++{
++    return g_strdup(rtl_flash_path);
++}
++
++static void rtl_set_flash(Object *obj, const char *v, Error **errp)
++{
++    g_free(rtl_flash_path);
++    rtl_flash_path = g_strdup(v);
++}
++
++static char *rtl_get_jedec(Object *obj, Error **errp)
++{
++    return g_strdup_printf("0x%06x", rtl_jedec);
++}
++
++static void rtl_set_jedec(Object *obj, const char *v, Error **errp)
++{
++    rtl_jedec = strtoul(v, NULL, 0);
++}
++
++static char *rtl_get_lanport(Object *obj, Error **errp)
++{
++    return g_strdup_printf("%u", rtl_lanport);
++}
++
++static void rtl_set_lanport(Object *obj, const char *v, Error **errp)
++{
++    rtl_lanport = strtoul(v, NULL, 0) % 5;
++}
++
++static char *rtl_get_gpio_in(Object *obj, Error **errp)
++{
++    return g_strdup_printf("0x%08x", rtl_gpio_in);
++}
++
++/* also at run time: (qemu) qom-set /machine gpio-in 0xffffffdf presses the reset button */
++static void rtl_set_gpio_in(Object *obj, const char *v, Error **errp)
++{
++    rtl_gpio_in = strtoul(v, NULL, 0);
++}
++
++static char *rtl_get_gpio_trace(Object *obj, Error **errp)
++{
++    return g_strdup("");
++}
++
++static void rtl_set_gpio_trace(Object *obj, const char *v, Error **errp)
++{
++    if (rtl_gpio_trace) {
++        fclose(rtl_gpio_trace);
++    }
++    rtl_gpio_trace = fopen(v, "w");
++    if (!rtl_gpio_trace) {
++        error_setg_errno(errp, errno, "rtl8196e: cannot open gpio-trace %s", v);
++    }
++}
++
++static void rtl8196e_machine_init(MachineClass *mc)
++{
++    mc->desc = "Realtek RTL8196E (TOTOLINK N302R Plus)";
++    mc->init = rtl8196e_init;
++    mc->default_cpu_type = MIPS_CPU_TYPE_NAME("rlx4181");
++    mc->default_ram_size = 32 * MiB;
++    mc->default_ram_id = "rtl8196e.ram";
++    object_class_property_add_str(OBJECT_CLASS(mc), "flash", rtl_get_flash,
++                                  rtl_set_flash);
++    object_class_property_add_str(OBJECT_CLASS(mc), "jedec", rtl_get_jedec,
++                                  rtl_set_jedec);
++    object_class_property_add_str(OBJECT_CLASS(mc), "lanport",
++                                  rtl_get_lanport, rtl_set_lanport);
++    object_class_property_add_str(OBJECT_CLASS(mc), "gpio-in",
++                                  rtl_get_gpio_in, rtl_set_gpio_in);
++    object_class_property_add_str(OBJECT_CLASS(mc), "gpio-trace",
++                                  rtl_get_gpio_trace, rtl_set_gpio_trace);
++}
++
++DEFINE_MACHINE("rtl8196e", rtl8196e_machine_init)
+diff --git a/hw/mips/rtl8196e_nic.c b/hw/mips/rtl8196e_nic.c
+new file mode 100644
+index 0000000..955cea2
+--- /dev/null
++++ b/hw/mips/rtl8196e_nic.c
+@@ -0,0 +1,467 @@
++/*
++ * RTL8196E switch core, reduced to what a single host link needs:
++ *
++ * - CPU interface (0x18010000): Realtek 865x pkthdr/mbuf descriptor rings,
++ *   RX into ring 0, TX from ring 0 on TXFD, CPUIIMR/CPUIISR on intc 15.
++ * - Switch core registers (0x1b800000): a register file plus the handshake
++ *   bits drivers poll (MDIO done, table access done, TLU ready), MII PHYs
++ *   on MDIO, and port status with only the host port linked.
++ * - ASIC tables (0x1b000000): plain memory; SWTACR writes TCR0..7 into it.
++ *
++ * Not modelled: L2/VLAN forwarding, the other four ports, hardware NAT.
++ * A frame the CPU sends reaches the host link if its portlist includes the
++ * host port or it asks for an ASIC lookup; every frame from the
++ * host arrives on the host port (machine property lanport, default 4, a LAN
++ * port in the stock VLAN map) tagged with that port's PVID.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qapi/error.h"
++#include "hw/core/sysbus.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/mips/rtl8196e.h"
++#include "net/net.h"
++#include "system/address-spaces.h"
++#include "system/memory.h"
++
++#define TYPE_RTL8196E_NIC "rtl8196e-nic"
++OBJECT_DECLARE_SIMPLE_TYPE(RtlNic, RTL8196E_NIC)
++
++#define SW_SIZE         0x10000
++
++#define CPUICR          0x00
++#define CPURPDCR0       0x04
++#define CPURMDCR0       0x1c
++#define CPUTPDCR0       0x20
++#define CPUIIMR         0x28
++#define CPUIISR         0x2c
++#define TXCMD           (1u << 31)
++#define RXCMD           (1u << 30)
++#define TXFD            (1u << 23)
++#define EXCLUDE_CRC     (1u << 16)  /* ph_len without the 4-byte CRC */
++#define IP_RX_DONE0     (1u << 3)
++#define IP_TX_DONE0     (1u << 9)
++#define IP_MBUF_RUNOUT  (1u << 16)
++#define IP_PKT_RUNOUT0  (1u << 17)
++
++#define DESC_OWN        1u      /* 1 = switch core owns it */
++#define DESC_WRAP       2u
++
++struct RtlNic {
++    SysBusDevice parent;
++    MemoryRegion cpu, sw, tbl;
++    NICState *nic;
++    NICConf conf;
++    qemu_irq irq;
++    uint32_t cpuregs[0x40];
++    uint32_t sw_regs[SW_SIZE / 4];
++    uint16_t phy[5][32];
++    uint32_t rx_idx, mb_idx, tx_idx;
++    uint32_t port;
++};
++
++static uint32_t phys(uint32_t va)
++{
++    return va & 0x1fffffff;
++}
++
++static uint32_t rd32(uint32_t va)
++{
++    return address_space_ldl_be(&address_space_memory, phys(va),
++                                MEMTXATTRS_UNSPECIFIED, NULL);
++}
++
++static uint16_t rd16(uint32_t va)
++{
++    return address_space_lduw_be(&address_space_memory, phys(va),
++                                 MEMTXATTRS_UNSPECIFIED, NULL);
++}
++
++static void wr32(uint32_t va, uint32_t v)
++{
++    address_space_stl_be(&address_space_memory, phys(va), v,
++                         MEMTXATTRS_UNSPECIFIED, NULL);
++}
++
++static void wr16(uint32_t va, uint16_t v)
++{
++    address_space_stw_be(&address_space_memory, phys(va), v,
++                         MEMTXATTRS_UNSPECIFIED, NULL);
++}
++
++static void wr8(uint32_t va, uint8_t v)
++{
++    address_space_stb(&address_space_memory, phys(va), v,
++                      MEMTXATTRS_UNSPECIFIED, NULL);
++}
++
++static void nic_update_irq(RtlNic *s)
++{
++    qemu_set_irq(s->irq, !!(s->cpuregs[CPUIISR / 4] &
++                            s->cpuregs[CPUIIMR / 4]));
++}
++
++static int nic_crc_len(RtlNic *s)
++{
++    return (s->cpuregs[CPUICR / 4] & EXCLUDE_CRC) ? 0 : 4;
++}
++
++static void nic_reset_rings(RtlNic *s)
++{
++    s->rx_idx = s->mb_idx = s->tx_idx = 0;
++}
++
++static void nic_tx(RtlNic *s)
++{
++    uint32_t base = s->cpuregs[CPUTPDCR0 / 4];
++    uint8_t frame[2048];
++    int guard;
++
++    if (!base || !(s->cpuregs[CPUICR / 4] & TXCMD)) {
++        return;
++    }
++    for (guard = 0; guard < 512; guard++) {
++        uint32_t ent = rd32(base + 4 * s->tx_idx);
++        uint32_t ph, mb;
++        int total, len = 0, chain;
++        uint32_t portlist;
++
++        if (!(ent & DESC_OWN)) {
++            break;
++        }
++        ph = ent & ~3u;
++        total = rd16(ph + 4);
++        mb = rd32(ph);
++        for (chain = 0; mb && len < total && chain < 8; chain++) {
++            int ml = rd16(mb + 8);
++            uint32_t data = rd32(mb + 12);
++
++            ml = MIN(ml, (int)sizeof(frame) - len);
++            address_space_read(&address_space_memory, phys(data),
++                               MEMTXATTRS_UNSPECIFIED, frame + len, ml);
++            len += ml;
++            mb = rd32(mb);
++        }
++        len = MIN(len, total) - nic_crc_len(s);
++        /* ph_portlist is a port mask, unless PKTHDR_HWLOOKUP asks the ASIC
++         * to look the destination up (the driver then sets portlist 7) */
++        portlist = rd32(ph + 12);
++        if (len >= 14 && ((portlist & 0x200000) ||
++                          (portlist & 0xff & (1u << s->port)))) {
++            qemu_send_packet(qemu_get_queue(s->nic), frame, len);
++        }
++        wr32(base + 4 * s->tx_idx, ent & ~DESC_OWN);
++        s->tx_idx = (ent & DESC_WRAP) ? 0 : s->tx_idx + 1;
++        s->cpuregs[CPUIISR / 4] |= IP_TX_DONE0;
++    }
++    nic_update_irq(s);
++}
++
++static uint16_t host_pvid(RtlNic *s)
++{
++    uint32_t r = s->sw_regs[(0x4a08 + 4 * (s->port / 2)) / 4];
++
++    return (s->port & 1) ? (r >> 16) & 0xfff : r & 0xfff;
++}
++
++static bool nic_can_receive(NetClientState *nc)
++{
++    RtlNic *s = qemu_get_nic_opaque(nc);
++
++    return (s->cpuregs[CPUICR / 4] & RXCMD) && s->cpuregs[CPURPDCR0 / 4] &&
++           s->cpuregs[CPURMDCR0 / 4] && (s->sw_regs[0x4204 / 4] & 1);
++}
++
++static ssize_t nic_receive(NetClientState *nc, const uint8_t *buf,
++                           size_t size)
++{
++    RtlNic *s = qemu_get_nic_opaque(nc);
++    uint32_t pr = s->cpuregs[CPURPDCR0 / 4], mr = s->cpuregs[CPURMDCR0 / 4];
++    uint32_t pent, ment, ph, mb, data;
++    uint8_t frame[1600];
++    size_t len = MIN(size, sizeof(frame) - 4);
++
++    if (!nic_can_receive(nc)) {
++        return size;
++    }
++    pent = rd32(pr + 4 * s->rx_idx);
++    ment = rd32(mr + 4 * s->mb_idx);
++    if (!(pent & DESC_OWN) || !(ment & DESC_OWN)) {
++        qemu_log_mask(LOG_GUEST_ERROR, "nic: rx runout pkthdr[%u]@%08x=%08x mbuf[%u]@%08x=%08x\n",
++                      s->rx_idx, pr, pent, s->mb_idx, mr, ment);
++        s->cpuregs[CPUIISR / 4] |= (pent & DESC_OWN) ? IP_MBUF_RUNOUT
++                                                      : IP_PKT_RUNOUT0;
++        nic_update_irq(s);
++        return size;                    /* dropped, as the switch would */
++    }
++    memcpy(frame, buf, len);
++    if (len < 60) {
++        memset(frame + len, 0, 60 - len);
++        len = 60;
++    }
++    memset(frame + len, 0, 4);          /* CRC slot, counted unless EXCLUDE_CRC */
++    len += nic_crc_len(s);
++
++    ph = pent & ~3u;
++    mb = ment & ~3u;
++    data = rd32(mb + 12);
++    address_space_write(&address_space_memory, phys(data),
++                        MEMTXATTRS_UNSPECIFIED, frame, len);
++    wr32(mb, 0);                        /* m_next */
++    wr32(mb + 4, ph);                   /* m_pkthdr */
++    wr16(mb + 8, len);                  /* m_len */
++    wr8(mb + 10, 0x80 | 0x10 | 0x08 | 0x04); /* USED|EXT|PKTHDR|EOR */
++    wr32(ph, mb);                       /* ph_mbuf */
++    wr16(ph + 4, len);                  /* ph_len */
++    wr16(ph + 6, 0);
++    wr16(ph + 8, 0);                    /* ph_type ethernet */
++    wr16(ph + 10, 0);                   /* ph_reason */
++    /* PKT_INCOMING, BCAST/MCAST, and the checksum-OK bits the ASIC sets
++     * (the stock driver drops frames without CSUM_IP_OK|CSUM_TCPUDP_OK) */
++    wr16(ph + 12, 0x1000 | 0x0003 |
++         (!memcmp(buf, "\xff\xff\xff\xff\xff\xff", 6) ? 0x0100 :
++          (buf[0] & 1) ? 0x0080 : 0));
++    wr8(ph + 15, s->port);              /* ph_portlist: source port */
++    wr16(ph + 16, host_pvid(s));
++    wr16(ph + 18, 0);
++
++    wr32(pr + 4 * s->rx_idx, pent & ~DESC_OWN);
++    wr32(mr + 4 * s->mb_idx, ment & ~DESC_OWN);
++    s->rx_idx = (pent & DESC_WRAP) ? 0 : s->rx_idx + 1;
++    s->mb_idx = (ment & DESC_WRAP) ? 0 : s->mb_idx + 1;
++    s->cpuregs[CPUIISR / 4] |= IP_RX_DONE0;
++    nic_update_irq(s);
++    return size;
++}
++
++static uint64_t cpu_read(void *opaque, hwaddr addr, unsigned size)
++{
++    RtlNic *s = opaque;
++    uint32_t v = s->cpuregs[(addr / 4) & 0x3f];
++
++    return addr == CPUICR ? v & ~TXFD : v;
++}
++
++static void cpu_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
++{
++    RtlNic *s = opaque;
++    unsigned r = (addr / 4) & 0x3f;
++
++    qemu_log_mask(LOG_UNIMP, "nic: [0x%02x] <- 0x%08x\n", (unsigned)addr,
++                  (uint32_t)val);
++    switch (addr) {
++    case CPUIISR:
++        s->cpuregs[r] &= ~val;
++        break;
++    case CPURPDCR0:
++    case CPURMDCR0:
++    case CPUTPDCR0:
++        s->cpuregs[r] = val;
++        nic_reset_rings(s);
++        break;
++    default:
++        s->cpuregs[r] = val;
++    }
++    if (addr == CPUICR && (val & TXFD)) {
++        nic_tx(s);
++    }
++    if (addr == CPUICR && (val & RXCMD)) {
++        qemu_flush_queued_packets(qemu_get_queue(s->nic));
++    }
++    nic_update_irq(s);
++}
++
++static const MemoryRegionOps cpu_ops = {
++    .read = cpu_read,
++    .write = cpu_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void phy_reset(RtlNic *s)
++{
++    int p;
++
++    for (p = 0; p < 5; p++) {
++        uint16_t *r = s->phy[p];
++
++        memset(s->phy[p], 0, sizeof(s->phy[p]));
++        r[0] = 0x3100;                      /* AN enabled, 100M, full */
++        r[1] = 0x7809 | (p == s->port ? 0x0024 : 0);
++        r[2] = 0x001c;                      /* Realtek OUI */
++        r[3] = 0xc800;
++        r[4] = 0x01e1;
++        r[5] = p == s->port ? 0xc5e1 : 0;
++    }
++}
++
++static uint64_t sw_read(void *opaque, hwaddr addr, unsigned size)
++{
++    RtlNic *s = opaque;
++    uint32_t v = s->sw_regs[(addr & (SW_SIZE - 1)) / 4];
++
++    switch (addr & ~3) {
++    case 0x4008:                            /* MDCIOSR: done */
++        v &= ~(1u << 31);
++        break;
++    case 0x4418:                            /* SWTCR0: TLU ready on stop */
++        v = (v & ~(1u << 19)) | ((v & (1u << 18)) << 1);
++        break;
++    case 0x4d00:                            /* SWTACR: action done */
++        v &= ~1u;
++        break;
++    case 0x4d04:                            /* SWTASR: success */
++        v = 0;
++        break;
++    case 0x4128 ... 0x413c:                 /* PSRP0..: port status */
++        v = ((addr - 0x4128) / 4 == s->port) ? 0x1b : 0;
++        break;
++    }
++    if (size == 4) {
++        return v;
++    }
++    return (v >> (8 * (4 - size - (addr & 3)))) & ((1ull << (8 * size)) - 1);
++}
++
++static void sw_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
++{
++    RtlNic *s = opaque;
++    uint32_t *r = &s->sw_regs[(addr & (SW_SIZE - 1)) / 4];
++    uint32_t old = *r, v;
++
++    if (size == 4) {
++        v = val;
++    } else {
++        int sh = 8 * (4 - size - (addr & 3));
++        uint32_t m = ((1ull << (8 * size)) - 1) << sh;
++        v = (old & ~m) | ((val << sh) & m);
++    }
++    *r = v;
++    qemu_log_mask(LOG_UNIMP, "swcore: [0x%04x] 0x%08x -> 0x%08x\n",
++                  (unsigned)addr & ~3u, old, v);
++
++    switch (addr & ~3) {
++    case 0x4004: {                          /* MDCIOCR: PHY access */
++        int pa = (v >> 24) & 0x1f, ra = (v >> 16) & 0x1f;
++
++        if (pa < 5) {
++            if (v & (1u << 31)) {
++                s->phy[pa][ra] = v & 0xffff;
++                if (ra == 0) {
++                    s->phy[pa][0] &= ~0x8200;   /* reset, restart AN */
++                }
++            } else {
++                s->sw_regs[0x4008 / 4] = s->phy[pa][ra];
++            }
++        } else {
++            s->sw_regs[0x4008 / 4] = 0xffff;
++        }
++        break;
++    }
++    case 0x4204:                            /* SIRR: TRXRDY restarts rings */
++        if ((v & 1) && !(old & 1)) {
++            nic_reset_rings(s);
++            qemu_flush_queued_packets(qemu_get_queue(s->nic));
++        }
++        break;
++    case 0x4d00:                            /* SWTACR: commit TCR0..7 */
++        if (v & 1) {
++            uint32_t a = s->sw_regs[0x4d08 / 4] & 0xffffc;
++            uint8_t *t = memory_region_get_ram_ptr(&s->tbl);
++            int i;
++
++            for (i = 0; i < 8; i++) {
++                stl_be_p(t + ((a + 4 * i) & 0xffffc),
++                         s->sw_regs[(0x4d20 + 4 * i) / 4]);
++            }
++        }
++        break;
++    }
++}
++
++static const MemoryRegionOps sw_ops = {
++    .read = sw_read,
++    .write = sw_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 4 },
++    .impl = { .min_access_size = 1, .max_access_size = 4 },
++};
++
++static void nic_reset(DeviceState *dev)
++{
++    RtlNic *s = RTL8196E_NIC(dev);
++
++    memset(s->cpuregs, 0, sizeof(s->cpuregs));
++    memset(s->sw_regs, 0, sizeof(s->sw_regs));
++    phy_reset(s);
++    nic_reset_rings(s);
++}
++
++static NetClientInfo nic_info = {
++    .type = NET_CLIENT_DRIVER_NIC,
++    .size = sizeof(NICState),
++    .can_receive = nic_can_receive,
++    .receive = nic_receive,
++};
++
++static void nic_realize(DeviceState *dev, Error **errp)
++{
++    RtlNic *s = RTL8196E_NIC(dev);
++
++    memory_region_init_io(&s->cpu, OBJECT(s), &cpu_ops, s, "nic.cpu", 0x100);
++    memory_region_init_io(&s->sw, OBJECT(s), &sw_ops, s, "swcore", SW_SIZE);
++    memory_region_init_ram(&s->tbl, OBJECT(s), "asic-tables", 0x100000,
++                           &error_fatal);
++    sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->cpu);
++    sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->sw);
++    sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->tbl);
++    sysbus_init_irq(SYS_BUS_DEVICE(s), &s->irq);
++    qemu_macaddr_default_if_unset(&s->conf.macaddr);
++    s->nic = qemu_new_nic(&nic_info, &s->conf, object_get_typename(OBJECT(s)),
++                          dev->id, &dev->mem_reentrancy_guard, s);
++}
++
++static const Property nic_props[] = {
++    DEFINE_NIC_PROPERTIES(RtlNic, conf),
++    DEFINE_PROP_UINT32("port", RtlNic, port, 4),
++};
++
++static void nic_class_init(ObjectClass *oc, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(oc);
++
++    dc->realize = nic_realize;
++    device_class_set_legacy_reset(dc, nic_reset);
++    device_class_set_props(dc, nic_props);
++    set_bit(DEVICE_CATEGORY_NETWORK, dc->categories);
++}
++
++static const TypeInfo nic_type = {
++    .name = TYPE_RTL8196E_NIC,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(RtlNic),
++    .class_init = nic_class_init,
++};
++
++static void nic_register(void)
++{
++    type_register_static(&nic_type);
++}
++type_init(nic_register)
++
++void rtl8196e_nic_init(MemoryRegion *sys, qemu_irq irq, int port)
++{
++    DeviceState *dev = qdev_new(TYPE_RTL8196E_NIC);
++
++    qdev_prop_set_uint32(dev, "port", port);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
++
++    qemu_configure_nic_device(dev, true, NULL);
++    sysbus_realize_and_unref(sbd, &error_fatal);
++    sysbus_mmio_map(sbd, 0, 0x18010000);
++    sysbus_mmio_map(sbd, 1, 0x1b800000);
++    sysbus_mmio_map(sbd, 2, 0x1b000000);
++    sysbus_connect_irq(sbd, 0, irq);
++}
+diff --git a/include/hw/mips/rtl8196e.h b/include/hw/mips/rtl8196e.h
+new file mode 100644
+index 0000000..9b30a6c
+--- /dev/null
++++ b/include/hw/mips/rtl8196e.h
+@@ -0,0 +1,14 @@
++/*
++ * Realtek RTL8196E SoC: shared declarations
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef HW_MIPS_RTL8196E_H
++#define HW_MIPS_RTL8196E_H
++
++#include "system/memory.h"
++#include "hw/core/irq.h"
++
++void rtl8196e_nic_init(MemoryRegion *sys, qemu_irq irq, int port);
++
++#endif
+diff --git a/target/mips/cpu-defs.c.inc b/target/mips/cpu-defs.c.inc
+index cc19162..0fafd77 100644
+--- a/target/mips/cpu-defs.c.inc
++++ b/target/mips/cpu-defs.c.inc
+@@ -75,6 +75,32 @@ const mips_def_t mips_defs[] =
+         .insn_flags = CPU_MIPS32R1,
+         .mmu_type = MMU_TYPE_R4000,
+     },
++    {
++        /*
++         * Lexra RLX4181 (LX4380 core) in the Realtek RTL8196E: MIPS-I plus
++         * Lexra's additions, R3000 exceptions and a 32-entry R3000 TLB,
++         * MIPS16, no FPU, no CP0 Count/Compare. The decoder raises RI for
++         * the MIPS32 instructions the chip lacks (see decode_lexra()).
++         */
++        .name = "rlx4181",
++        .CP0_PRid = 0x0000cd00,
++        .CP0_Config0 = MIPS_CONFIG0 | (MMU_TYPE_R3000 << CP0C0_MT),
++        .CP0_Config1 = MIPS_CONFIG1 | (31 << CP0C1_MMU),
++        .CP0_Config2 = MIPS_CONFIG2,
++        .CP0_Config3 = MIPS_CONFIG3,
++        /* sleep wakes on a pending unmasked interrupt even with IEc clear:
++         * Linux idles with interrupts off (realtek_wait) */
++        .CP0_Config7 = 1 << CP0C7_WII,
++        .CP0_LLAddr_rw_bitmask = 0,
++        .CP0_LLAddr_shift = 4,
++        .SYNCI_Step = 32,
++        .CCRes = 2,
++        .CP0_Status_rw_bitmask = 0xf040ff3f,
++        .SEGBITS = 32,
++        .PABITS = 32,
++        .insn_flags = CPU_MIPS32R1 | ASE_MIPS16 | INSN_LEXRA,
++        .mmu_type = MMU_TYPE_R3000,
++    },
+     {
+         .name = "4Km",
+         .CP0_PRid = 0x00018300,
+diff --git a/target/mips/cpu.c b/target/mips/cpu.c
+index d72044a..0a4dc11 100644
+--- a/target/mips/cpu.c
++++ b/target/mips/cpu.c
+@@ -467,6 +467,11 @@ static void mips_cpu_reset_hold(Object *obj, ResetType type)
+ 
+     compute_hflags(env);
+     restore_pamask(env);
++#ifndef CONFIG_USER_ONLY
++    if (env->insn_flags & INSN_LEXRA) {
++        lexra_cpu_reset(env);
++    }
++#endif
+     cs->exception_index = EXCP_NONE;
+ 
+ #ifndef CONFIG_USER_ONLY
+diff --git a/target/mips/cpu.h b/target/mips/cpu.h
+index 319147a..90543df 100644
+--- a/target/mips/cpu.h
++++ b/target/mips/cpu.h
+@@ -1217,6 +1217,17 @@ typedef struct CPUArchState {
+     uint32_t CP0_TCStatus_rw_bitmask; /* Read/write bits in CP0_TCStatus */
+     uint64_t insn_flags; /* Supported instruction set */
+ 
++    /* Lexra RLX state (INSN_LEXRA); CP0_Status mirrors lexra.status */
++    struct {
++        uint32_t status;    /* R3000 Status: KUo IEo KUp IEp KUc IEc */
++        uint32_t index, random, entrylo, entryhi, context;
++        uint32_t cctl[2];
++        uint32_t estatus, ecause, intvec;
++        uint32_t lopi;      /* IP8..IP15 input lines */
++        uint32_t cp3[8];
++        uint32_t tlb_hi[64], tlb_lo[64];
++    } lexra;
++
+     /* Fields up to this point are cleared by a CPU reset */
+     struct {} end_reset_fields;
+ 
+@@ -1224,6 +1235,7 @@ typedef struct CPUArchState {
+ #if !defined(CONFIG_USER_ONLY)
+     CPUMIPSTLBContext *tlb;
+     qemu_irq irq[8];
++    qemu_irq lopi_irq[8]; /* Lexra IP8..IP15 */
+     MemoryRegion *itc_tag; /* ITC Configuration Tags */
+ 
+     /* Loongson IOCSR memory */
+@@ -1408,6 +1420,8 @@ uint64_t cpu_mips_phys_to_kseg1(void *opaque, uint64_t addr);
+ /* HW declaration specific to the MIPS target */
+ void cpu_mips_soft_irq(CPUMIPSState *env, int irq, int level);
+ void cpu_mips_irq_init_cpu(MIPSCPU *cpu);
++void lexra_sync_status(CPUMIPSState *env);
++void lexra_update_irq(CPUMIPSState *env);
+ void cpu_mips_clock_init(MIPSCPU *cpu);
+ 
+ #endif /* !CONFIG_USER_ONLY */
+diff --git a/target/mips/internal.h b/target/mips/internal.h
+index c5c2868..d0ac0e5 100644
+--- a/target/mips/internal.h
++++ b/target/mips/internal.h
+@@ -159,6 +159,10 @@ struct CPUMIPSTLBContext {
+     } mmu;
+ };
+ 
++void lexra_cpu_reset(CPUMIPSState *env);
++void lexra_mmu_init(CPUMIPSState *env);
++void lexra_mmu_fault(CPUMIPSState *env, target_ulong address);
++void lexra_do_interrupt(CPUState *cs);
+ void sync_c0_status(CPUMIPSState *env, CPUMIPSState *cpu, int tc);
+ void cpu_mips_store_status(CPUMIPSState *env, target_ulong val);
+ void cpu_mips_store_cause(CPUMIPSState *env, target_ulong val);
+@@ -189,6 +193,11 @@ static inline bool cpu_mips_hw_interrupts_pending(CPUMIPSState *env)
+     pending = env->CP0_Cause & CP0Ca_IP_mask;
+     status = env->CP0_Status & CP0Ca_IP_mask;
+ 
++    if ((env->insn_flags & INSN_LEXRA) &&
++        (env->lexra.lopi << 16) & env->lexra.estatus & 0xff0000) {
++        return true;
++    }
++
+     if (env->CP0_Config3 & (1 << CP0C3_VEIC)) {
+         /*
+          * A MIPS configured with a vectorizing external interrupt controller
+diff --git a/target/mips/mips-defs.h b/target/mips/mips-defs.h
+index 9d4d292..ed491ac 100644
+--- a/target/mips/mips-defs.h
++++ b/target/mips/mips-defs.h
+@@ -41,6 +41,8 @@
+ #define INSN_LOONGSON2F   0x0000080000000000ULL
+ #define INSN_LOONGSON3A   0x0000100000000000ULL
+ #define INSN_OCTEON       0x0000200000000000ULL
++/* Lexra RLX (RLX4181/LX4380): R3000 exceptions and MMU, Lexra CP0/CP3 */
++#define INSN_LEXRA        0x0000400000000000ULL
+ /*
+  *   bits 52-63: vendor-specific ASEs
+  */
+diff --git a/target/mips/tcg/system/lexra_helper.c b/target/mips/tcg/system/lexra_helper.c
+new file mode 100644
+index 0000000..487145b
+--- /dev/null
++++ b/target/mips/tcg/system/lexra_helper.c
+@@ -0,0 +1,410 @@
++/*
++ * Lexra RLX4181 (Realtek RTL8196E) CPU model: R3000 exception model and
++ * TLB, Lexra CP0 (CCTL, ESTATUS/ECAUSE/INTVEC vectored interrupts) and CP3
++ * (IMEM/DMEM base/top registers).
++ *
++ * CP0_Status keeps an R4000-style mirror of the R3000 Status so the generic
++ * QEMU code (hflags, interrupt enable, address checks) needs no changes:
++ * IE = IEc, KSU = KUc ? user : kernel, EXL = ERL = 0.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/main-loop.h"
++#include "cpu.h"
++#include "internal.h"
++#include "exec/cputlb.h"
++#include "exec/page-protection.h"
++#include "exec/helper-proto.h"
++
++#define LX_ST_CURRENT   0x3
++#define LX_ST_STACK     0x3f
++#define LX_ST_MIRROR    0xf040ff00  /* CU3..0, BEV, IM7..0 */
++#define LX_NTLB         32
++#define LX_TLB_WIRED    8
++#define LX_LO_G         0x100
++#define LX_LO_V         0x200
++#define LX_LO_D         0x400
++
++void lexra_sync_status(CPUMIPSState *env)
++{
++    uint32_t s = env->lexra.status;
++
++    env->CP0_Status = (s & LX_ST_MIRROR) | (s & 1) |
++                      ((s & 2) ? (MIPS_HFLAG_UM << CP0St_KSU) : 0);
++    compute_hflags(env);
++}
++
++void lexra_update_irq(CPUMIPSState *env)
++{
++    CPUState *cs = env_cpu(env);
++
++    if ((env->CP0_Cause & CP0Ca_IP_mask) || env->lexra.lopi) {
++        cpu_interrupt(cs, CPU_INTERRUPT_HARD);
++    } else {
++        cpu_reset_interrupt(cs, CPU_INTERRUPT_HARD);
++    }
++}
++
++void lexra_cpu_reset(CPUMIPSState *env)
++{
++    env->lexra.status = 1 << CP0St_BEV;
++    env->lexra.random = (LX_NTLB - 1) << 8;
++    lexra_sync_status(env);
++}
++
++/* ---- TLB (R3000 format: EntryHi VPN|ASID<<6, EntryLo PFN|N|D|V|G) ---- */
++
++static int lexra_map_address(CPUMIPSState *env, hwaddr *physical, int *prot,
++                             target_ulong address, MMUAccessType access_type)
++{
++    uint32_t asid = env->lexra.entryhi & 0xfc0;
++    int i;
++
++    for (i = 0; i < LX_NTLB; i++) {
++        uint32_t hi = env->lexra.tlb_hi[i], lo = env->lexra.tlb_lo[i];
++
++        if ((hi ^ (uint32_t)address) & 0xfffff000) {
++            continue;
++        }
++        if (!(lo & LX_LO_G) && (hi & 0xfc0) != asid) {
++            continue;
++        }
++        if (!(lo & LX_LO_V)) {
++            return TLBRET_INVALID;
++        }
++        if (access_type == MMU_DATA_STORE && !(lo & LX_LO_D)) {
++            return TLBRET_DIRTY;
++        }
++        *physical = (lo & 0xfffff000) | (address & 0xfff);
++        *prot = PAGE_READ | PAGE_EXEC | ((lo & LX_LO_D) ? PAGE_WRITE : 0);
++        return TLBRET_MATCH;
++    }
++    return TLBRET_NOMATCH;
++}
++
++static void lexra_tlb_write(CPUMIPSState *env, int idx)
++{
++    CPUState *cs = env_cpu(env);
++
++    idx &= LX_NTLB - 1;
++    if (env->lexra.tlb_lo[idx] & LX_LO_V) {
++        tlb_flush_page(cs, env->lexra.tlb_hi[idx] & 0xfffff000);
++    }
++    env->lexra.tlb_hi[idx] = env->lexra.entryhi & 0xffffffc0;
++    env->lexra.tlb_lo[idx] = env->lexra.entrylo & 0xffffff00;
++}
++
++static void lexra_helper_tlbwi(CPUMIPSState *env)
++{
++    lexra_tlb_write(env, (env->lexra.index >> 8) & 63);
++}
++
++static void lexra_helper_tlbwr(CPUMIPSState *env)
++{
++    uint32_t r = (env->lexra.random >> 8) & 63;
++
++    lexra_tlb_write(env, r);
++    r = (r <= LX_TLB_WIRED) ? LX_NTLB - 1 : r - 1;
++    env->lexra.random = r << 8;
++}
++
++static void lexra_helper_tlbp(CPUMIPSState *env)
++{
++    uint32_t hi = env->lexra.entryhi;
++    int i;
++
++    for (i = 0; i < LX_NTLB; i++) {
++        uint32_t t = env->lexra.tlb_hi[i];
++
++        if (!((t ^ hi) & 0xfffff000) &&
++            ((env->lexra.tlb_lo[i] & LX_LO_G) || !((t ^ hi) & 0xfc0))) {
++            env->lexra.index = i << 8;
++            return;
++        }
++    }
++    env->lexra.index |= 0x80000000;
++}
++
++static void lexra_helper_tlbr(CPUMIPSState *env)
++{
++    int idx = (env->lexra.index >> 8) & (LX_NTLB - 1);
++    uint32_t old_asid = env->lexra.entryhi & 0xfc0;
++
++    env->lexra.entryhi = env->lexra.tlb_hi[idx];
++    env->lexra.entrylo = env->lexra.tlb_lo[idx];
++    if ((env->lexra.entryhi & 0xfc0) != old_asid) {
++        tlb_flush(env_cpu(env));
++    }
++}
++
++void lexra_mmu_init(CPUMIPSState *env)
++{
++    env->tlb->nb_tlb = LX_NTLB;
++    env->tlb->map_address = &lexra_map_address;
++    env->tlb->helper_tlbwi = lexra_helper_tlbwi;
++    env->tlb->helper_tlbwr = lexra_helper_tlbwr;
++    env->tlb->helper_tlbp = lexra_helper_tlbp;
++    env->tlb->helper_tlbr = lexra_helper_tlbr;
++}
++
++void lexra_mmu_fault(CPUMIPSState *env, target_ulong address)
++{
++    env->lexra.context = (env->lexra.context & 0xffe00000) |
++                         ((address >> 10) & 0x1ffffc);
++    env->lexra.entryhi = (env->lexra.entryhi & 0xfc0) |
++                         (address & 0xfffff000);
++}
++
++/* ---- Exceptions: R3000 KU/IE stack, UTLB vector, Lexra LOPI vectors ---- */
++
++void lexra_do_interrupt(CPUState *cs)
++{
++    CPUMIPSState *env = cpu_env(cs);
++    uint32_t lopi = (env->lexra.lopi << 16) & env->lexra.estatus & 0xff0000;
++    bool utlb = false;
++    int cause;
++
++    switch (cs->exception_index) {
++    case EXCP_EXT_INTERRUPT:
++        cause = 0;
++        break;
++    case EXCP_LTLBL:
++        cause = 1;
++        break;
++    case EXCP_TLBL:
++    case EXCP_TLBS:
++        cause = cs->exception_index == EXCP_TLBL ? 2 : 3;
++        utlb = (env->error_code & EXCP_TLB_NOMATCH) &&
++               (uint32_t)env->CP0_BadVAddr < 0x80000000;
++        break;
++    case EXCP_AdEL:
++        cause = 4;
++        break;
++    case EXCP_AdES:
++        cause = 5;
++        break;
++    case EXCP_IBE:
++        cause = 6;
++        break;
++    case EXCP_DBE:
++        cause = 7;
++        break;
++    case EXCP_SYSCALL:
++        cause = 8;
++        break;
++    case EXCP_BREAK:
++        cause = 9;
++        break;
++    case EXCP_CpU:
++        cause = 11;
++        env->CP0_Cause = (env->CP0_Cause & ~(0x3 << CP0Ca_CE)) |
++                         (env->error_code << CP0Ca_CE);
++        break;
++    case EXCP_OVERFLOW:
++        cause = 12;
++        break;
++    case EXCP_TRAP:
++        cause = 13;
++        break;
++    case EXCP_RI:
++    default:
++        cause = 10;
++        break;
++    }
++
++    if (cause == 0 && qemu_loglevel_mask(CPU_LOG_INT)) {
++        qemu_log("lexra interrupt at PC 0x%08x cause 0x%08x lopi 0x%06x "
++                 "estatus 0x%08x intvec 0x%08x\n", (uint32_t)env->active_tc.PC,
++                 (uint32_t)env->CP0_Cause, lopi, env->lexra.estatus,
++                 env->lexra.intvec);
++    }
++    if (cause != 0 && qemu_loglevel_mask(CPU_LOG_INT)) {
++        qemu_log("lexra exception %d at PC 0x%08x badvaddr 0x%08x\n", cause,
++                 (uint32_t)env->active_tc.PC, (uint32_t)env->CP0_BadVAddr);
++    }
++    env->CP0_EPC = exception_resume_pc(env);
++    if (env->hflags & MIPS_HFLAG_BMASK) {
++        env->CP0_Cause |= 1U << CP0Ca_BD;
++    } else {
++        env->CP0_Cause &= ~(1U << CP0Ca_BD);
++    }
++    env->CP0_Cause = (env->CP0_Cause & ~(0x1f << CP0Ca_EC)) |
++                     (cause << CP0Ca_EC);
++    env->lexra.status = (env->lexra.status & ~LX_ST_STACK) |
++                        ((env->lexra.status << 2) & 0x3c);
++    env->hflags &= ~(MIPS_HFLAG_BMASK | MIPS_HFLAG_M16);
++
++    if (cause == 0 && lopi) {
++        env->active_tc.PC = env->lexra.intvec + 8 * (31 - clz32(lopi) - 16);
++    } else if (env->lexra.status & (1 << CP0St_BEV)) {
++        env->active_tc.PC = utlb ? 0xbfc00100 : 0xbfc00180;
++    } else {
++        env->active_tc.PC = utlb ? 0x80000000 : 0x80000080;
++    }
++    env->active_tc.PC = (int32_t)env->active_tc.PC;
++    lexra_sync_status(env);
++    cs->exception_index = EXCP_NONE;
++}
++
++/*
++ * sleep may sit in a branch delay slot (GAS puts it after "jr ra"). Halt at
++ * the instruction the branch resumes at, so a wake-up neither re-runs the
++ * slot's successor as a delay slot nor records a stale EPC.
++ */
++void helper_lexra_sleep(CPUMIPSState *env)
++{
++    CPUState *cs = env_cpu(env);
++
++    switch (env->hflags & MIPS_HFLAG_BMASK_BASE) {
++    case MIPS_HFLAG_B:
++    case MIPS_HFLAG_BR:
++        env->active_tc.PC = env->btarget;
++        break;
++    case MIPS_HFLAG_BC:
++        if (env->bcond) {
++            env->active_tc.PC = env->btarget;
++        }
++        break;
++    }
++    env->hflags &= ~MIPS_HFLAG_BMASK;
++    cs->halted = 1;
++    cpu_reset_interrupt(cs, CPU_INTERRUPT_WAKE);
++    do_raise_exception(env, EXCP_HLT, 0);
++}
++
++void helper_rfe(CPUMIPSState *env)
++{
++    env->lexra.status = (env->lexra.status & ~0xf) |
++                        ((env->lexra.status >> 2) & 0xf);
++    lexra_sync_status(env);
++}
++
++/* ---- CP0 moves ---- */
++
++target_ulong helper_lexra_mfc0(CPUMIPSState *env, uint32_t reg, uint32_t sel)
++{
++    switch (reg) {
++    case 0:
++        return (int32_t)env->lexra.index;
++    case 1:
++        return (int32_t)env->lexra.random;
++    case 2:
++        return (int32_t)env->lexra.entrylo;
++    case 4:
++        return (int32_t)env->lexra.context;
++    case 8:
++        return env->CP0_BadVAddr;
++    case 10:
++        return (int32_t)env->lexra.entryhi;
++    case 12:
++        return (int32_t)env->lexra.status;
++    case 13:
++        return (int32_t)(env->CP0_Cause & 0xb000ff7c);
++    case 14:
++        return env->CP0_EPC;
++    case 15:
++        return env->CP0_PRid;
++    case 20:
++        return (int32_t)env->lexra.cctl[sel & 1];
++    default:
++        qemu_log_mask(LOG_UNIMP, "lexra: mfc0 $%d,%d\n", reg, sel);
++        return 0;
++    }
++}
++
++void helper_lexra_mtc0(CPUMIPSState *env, target_ulong arg, uint32_t reg,
++                       uint32_t sel)
++{
++    uint32_t v = arg;
++
++    switch (reg) {
++    case 0:
++        env->lexra.index = (env->lexra.index & 0x80000000) | (v & 0x3f00);
++        break;
++    case 2:
++        env->lexra.entrylo = v & 0xffffff00;
++        break;
++    case 4:
++        env->lexra.context = (env->lexra.context & 0x1ffffc) |
++                             (v & 0xffe00000);
++        break;
++    case 10:
++        if ((env->lexra.entryhi ^ v) & 0xfc0) {
++            tlb_flush(env_cpu(env));
++        }
++        env->lexra.entryhi = v & 0xffffffc0;
++        break;
++    case 12:
++        env->lexra.status = v & (LX_ST_MIRROR | LX_ST_STACK | 0x00010000);
++        if (v & 0x00010000) {
++            qemu_log_mask(LOG_UNIMP, "lexra: Status.IsC set (ignored)\n");
++        }
++        lexra_sync_status(env);
++        break;
++    case 13:
++        env->CP0_Cause = (env->CP0_Cause & ~0x300) | (v & 0x300);
++        cpu_mips_soft_irq(env, 0, !!(v & 0x100));
++        cpu_mips_soft_irq(env, 1, !!(v & 0x200));
++        break;
++    case 14:
++        env->CP0_EPC = (int32_t)v;
++        break;
++    case 20:
++        /* CCTL: cache, IMEM/DMEM fill and on/off strobes; no cache model */
++        env->lexra.cctl[sel & 1] = v;
++        break;
++    case 1:
++    case 8:
++    case 15:
++        break;
++    default:
++        qemu_log_mask(LOG_UNIMP, "lexra: mtc0 $%d,%d <- 0x%08x\n", reg, sel,
++                      v);
++        break;
++    }
++}
++
++target_ulong helper_lexra_mflxc0(CPUMIPSState *env, uint32_t reg)
++{
++    switch (reg) {
++    case 0:
++        return (int32_t)env->lexra.estatus;
++    case 1:
++        return (int32_t)((env->lexra.ecause & ~0xff0000) |
++                         (env->lexra.lopi << 16));
++    case 2:
++        return (int32_t)env->lexra.intvec;
++    default:
++        return 0;
++    }
++}
++
++void helper_lexra_mtlxc0(CPUMIPSState *env, target_ulong arg, uint32_t reg)
++{
++    switch (reg) {
++    case 0:
++        env->lexra.estatus = arg & 0xff0000;
++        break;
++    case 1:
++        env->lexra.ecause = arg & ~0xff0000;
++        break;
++    case 2:
++        env->lexra.intvec = arg;
++        break;
++    }
++}
++
++target_ulong helper_lexra_mfc3(CPUMIPSState *env, uint32_t reg)
++{
++    return (int32_t)env->lexra.cp3[reg & 7];
++}
++
++void helper_lexra_mtc3(CPUMIPSState *env, target_ulong arg, uint32_t reg)
++{
++    qemu_log_mask(LOG_UNIMP, "lexra: mtc3 $%d <- 0x%08x (IMEM/DMEM not "
++                  "modelled)\n", reg, (uint32_t)arg);
++    env->lexra.cp3[reg & 7] = arg;
++}
+diff --git a/target/mips/tcg/system/meson.build b/target/mips/tcg/system/meson.build
+index 911341a..7d4a25c 100644
+--- a/target/mips/tcg/system/meson.build
++++ b/target/mips/tcg/system/meson.build
+@@ -2,6 +2,7 @@ mips_system_ss.add(files(
+   'cp0_helper.c',
+   'special_helper.c',
+   'tlb_helper.c',
++  'lexra_helper.c',
+ ))
+ mips_system_ss.add(when: ['CONFIG_SEMIHOSTING'],
+   if_true: files('mips-semi.c'),
+diff --git a/target/mips/tcg/system/tlb_helper.c b/target/mips/tcg/system/tlb_helper.c
+index 4398c6f..a4da338 100644
+--- a/target/mips/tcg/system/tlb_helper.c
++++ b/target/mips/tcg/system/tlb_helper.c
+@@ -482,6 +482,8 @@ void mmu_init(CPUMIPSState *env, const mips_def_t *def)
+         fixed_mmu_init(env, def);
+         break;
+     case MMU_TYPE_R3000:
++        lexra_mmu_init(env);
++        break;
+     case MMU_TYPE_R6000:
+     case MMU_TYPE_R8000:
+     default:
+@@ -561,6 +563,9 @@ static void raise_mmu_exception(CPUMIPSState *env, target_ulong address,
+     }
+     env->CP0_Context = (env->CP0_Context & ~0x007fffff) |
+                        ((address >> 9) & 0x007ffff0);
++    if (env->insn_flags & INSN_LEXRA) {
++        lexra_mmu_fault(env, address);
++    }
+     env->CP0_EntryHi = (env->CP0_EntryHi & env->CP0_EntryHi_ASID_mask) |
+                        (env->CP0_EntryHi & (1 << CP0EnHi_EHINV)) |
+                        (address & (TARGET_PAGE_MASK << 1));
+@@ -1052,6 +1057,13 @@ void mips_cpu_do_interrupt(CPUState *cs)
+                  __func__, env->active_tc.PC, env->CP0_EPC,
+                  mips_exception_name(cs->exception_index));
+     }
++    if ((env->insn_flags & INSN_LEXRA) &&
++        cs->exception_index != EXCP_RESET) {
++        lexra_do_interrupt(cs);
++        if (cs->exception_index == EXCP_NONE) {
++            return;
++        }
++    }
+     if (cs->exception_index == EXCP_EXT_INTERRUPT &&
+         (env->hflags & MIPS_HFLAG_DM)) {
+         cs->exception_index = EXCP_DINT;
+diff --git a/target/mips/tcg/system_helper.h.inc b/target/mips/tcg/system_helper.h.inc
+index eaac5e2..2232552 100644
+--- a/target/mips/tcg/system_helper.h.inc
++++ b/target/mips/tcg/system_helper.h.inc
+@@ -10,6 +10,14 @@
+  */
+ 
+ /* CP0 helpers */
++DEF_HELPER_3(lexra_mfc0, tl, env, i32, i32)
++DEF_HELPER_4(lexra_mtc0, void, env, tl, i32, i32)
++DEF_HELPER_2(lexra_mflxc0, tl, env, i32)
++DEF_HELPER_3(lexra_mtlxc0, void, env, tl, i32)
++DEF_HELPER_2(lexra_mfc3, tl, env, i32)
++DEF_HELPER_3(lexra_mtc3, void, env, tl, i32)
++DEF_HELPER_1(rfe, void, env)
++DEF_HELPER_1(lexra_sleep, void, env)
+ DEF_HELPER_1(mfc0_mvpcontrol, tl, env)
+ DEF_HELPER_1(mfc0_mvpconf0, tl, env)
+ DEF_HELPER_1(mfc0_mvpconf1, tl, env)
+diff --git a/target/mips/tcg/translate.c b/target/mips/tcg/translate.c
+index e3467d1..8cb416b 100644
+--- a/target/mips/tcg/translate.c
++++ b/target/mips/tcg/translate.c
+@@ -15030,6 +15030,126 @@ static bool decode_opc_legacy(CPUMIPSState *env, DisasContext *ctx)
+     return true;
+ }
+ 
++#ifndef CONFIG_USER_ONLY
++/*
++ * Lexra RLX4181: MIPS-I (lwl/lwr/swl/swr included: the unit's T1b probe ran
++ * them, and the stock kernel's memcpy uses them) plus movn/movz, mad(u)/
++ * msub(u), ll/sc, sync, cache, sdbbp and the Lexra-only rfe/sleep/mflxc0/
++ * mtlxc0 and CP3 moves. The other MIPS32 instructions QEMU would accept
++ * raise Reserved Instruction: traps (tge/teq.. SIGILL on the unit), mul
++ * (SIGILL on the unit), clz/clo, branch-likely, pref, all of SPECIAL3
++ * (rdhwr SIGILLs on the unit; ext/ins, seb/seh) and eret/wait.
++ */
++static bool decode_lexra(CPUMIPSState *env, DisasContext *ctx)
++{
++    uint32_t op = MASK_OP_MAJOR(ctx->opcode);
++    int rs = (ctx->opcode >> 21) & 0x1f;
++    int rt = (ctx->opcode >> 16) & 0x1f;
++    int rd = (ctx->opcode >> 11) & 0x1f;
++    int funct = ctx->opcode & 0x3f;
++    TCGv t0;
++
++    switch (op) {
++    case OPC_BEQL:
++    case OPC_BNEL:
++    case OPC_BLEZL:
++    case OPC_BGTZL:
++    case OPC_PREF:
++    case OPC_SPECIAL3:
++        goto ri;
++    case OPC_SPECIAL:
++        if (funct >= 0x30 && funct <= 0x36) {
++            goto ri;
++        }
++        return false;
++    case OPC_REGIMM:
++        if (rt == 0x02 || rt == 0x03 || rt == 0x12 || rt == 0x13 ||
++            (rt >= 0x08 && rt <= 0x0e)) {
++            goto ri;
++        }
++        return false;
++    case OPC_SPECIAL2:
++        switch (funct) {
++        case 0x00: case 0x01: case 0x04: case 0x05: case 0x3f:
++            return false;
++        default:
++            goto ri;
++        }
++    case OPC_CP3:
++        if (rs == 0x00) {
++            if (rt) {
++                gen_helper_lexra_mfc3(cpu_gpr[rt], tcg_env,
++                                      tcg_constant_i32(rd));
++            }
++            return true;
++        }
++        if (rs == 0x04) {
++            t0 = tcg_temp_new();
++            gen_load_gpr(t0, rt);
++            gen_helper_lexra_mtc3(tcg_env, t0, tcg_constant_i32(rd));
++            return true;
++        }
++        goto ri;
++    case OPC_CP0:
++        if (!check_cp0_enabled(ctx)) {
++            return true;
++        }
++        switch (rs) {
++        case 0x00: /* mfc0 */
++            if (rt) {
++                gen_helper_lexra_mfc0(cpu_gpr[rt], tcg_env,
++                                      tcg_constant_i32(rd),
++                                      tcg_constant_i32(ctx->opcode & 7));
++            }
++            return true;
++        case 0x03: /* mflxc0 */
++            if (rt) {
++                gen_helper_lexra_mflxc0(cpu_gpr[rt], tcg_env,
++                                        tcg_constant_i32(rd));
++            }
++            return true;
++        case 0x04: /* mtc0 */
++        case 0x07: /* mtlxc0 */
++            t0 = tcg_temp_new();
++            gen_load_gpr(t0, rt);
++            save_cpu_state(ctx, 1);
++            if (rs == 0x04) {
++                gen_helper_lexra_mtc0(tcg_env, t0, tcg_constant_i32(rd),
++                                      tcg_constant_i32(ctx->opcode & 7));
++            } else {
++                gen_helper_lexra_mtlxc0(tcg_env, t0, tcg_constant_i32(rd));
++            }
++            ctx->base.is_jmp = DISAS_STOP;
++            return true;
++        }
++        if (rs & 0x10) {
++            switch (funct) {
++            case 0x10: /* rfe, usually in the delay slot of jr k0 */
++                save_cpu_state(ctx, 1);
++                gen_helper_rfe(tcg_env);
++                ctx->base.is_jmp = DISAS_STOP;
++                return true;
++            case 0x38: /* sleep */
++                ctx->base.pc_next += 4;
++                save_cpu_state(ctx, 1);
++                ctx->base.pc_next -= 4;
++                gen_helper_lexra_sleep(tcg_env);
++                ctx->base.is_jmp = DISAS_NORETURN;
++                return true;
++            case 0x18: /* eret */
++            case 0x20: /* wait */
++                goto ri;
++            }
++        }
++        return false;
++    }
++    return false;
++ri:
++    gen_reserved_instruction(ctx);
++    return true;
++}
++#endif
++
+ static void decode_opc(CPUMIPSState *env, DisasContext *ctx)
+ {
+     /* make sure instructions are on a word boundary */
+@@ -15070,6 +15190,12 @@ static void decode_opc(CPUMIPSState *env, DisasContext *ctx)
+     }
+ #endif
+ 
++#ifndef CONFIG_USER_ONLY
++    if ((ctx->insn_flags & INSN_LEXRA) && decode_lexra(env, ctx)) {
++        return;
++    }
++#endif
++
+     /* ISA extensions */
+     if (ase_msa_available(env) && decode_ase_msa(ctx, ctx->opcode)) {
+         return;
+-- 
+2.54.0 (Apple Git-157)
+

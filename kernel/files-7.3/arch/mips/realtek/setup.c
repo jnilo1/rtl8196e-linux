@@ -27,6 +27,7 @@
 #include <linux/of_platform.h>
 #include <linux/of_address.h>
 #include <linux/of_fdt.h>
+#include <linux/libfdt.h>
 #include <linux/clk-provider.h>
 #include <linux/clocksource.h>
 
@@ -174,7 +175,7 @@ static void realtek_halt(void)
  * 3. Initialize the device tree architecture setup
  *
  * The device tree can come from two sources:
- * - fw_passed_dtb: Passed by bootloader in a register/memory location
+ * - a1, when a0 = -2: passed by the loader (UHI), e.g. QEMU's direct boot
  * - __dtb_start: Built into the kernel image (CONFIG_BUILTIN_DTB)
  *
  * This function is part of the MIPS platform initialization sequence and
@@ -207,11 +208,15 @@ void __init plat_mem_setup(void)
 	cpu_wait = realtek_wait;
 
 	/*
-	 * Locate the device tree blob: built-in DTB compiled into kernel.
-	 * (fw_passed_dtb was removed from mainline MIPS; bootloader does
-	 * not pass a DTB on this platform.)
+	 * Locate the device tree blob. A loader that passes one by the UHI
+	 * convention (a0 = -2, a1 = its KSEG0 address), as QEMU's direct
+	 * boot does, overrides the built-in DTB; the Realtek bootloader
+	 * passes none.
 	 */
-	if (&__dtb_start[0] != &__dtb_end[0])
+	if (fw_arg0 == (unsigned long)-2 && fw_arg1 >= CKSEG0 &&
+	    fw_arg1 < CKSEG1 && fdt_magic((void *)fw_arg1) == FDT_MAGIC)
+		dtb = (void *)fw_arg1;
+	else if (&__dtb_start[0] != &__dtb_end[0])
 		dtb = (void *)__dtb_start;
 
 	/* Initialize device tree architecture support */
