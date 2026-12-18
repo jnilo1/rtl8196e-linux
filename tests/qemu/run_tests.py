@@ -208,7 +208,11 @@ class Runner:
                        "eth0: ports 0x1e vid 1, eth1: ports 0x1 vid 2" in g.boot_log)
             self.lan_basics(g, port, eth1=True)
             # give eth1 its WAN address and make it send: none of it may reach the LAN cable
-            g.sh("ifconfig eth1 10.0.2.15 netmask 255.255.255.0 up; ping -c 2 -W 1 10.0.2.2; true", timeout=30)
+            status, _ = g.sh("ifconfig eth1 10.0.2.15 netmask 255.255.255.0 up")
+            self.check(f"p{port}: configured eth1", status == 0)
+            # Minimal BusyBox ping takes just a host. No WAN cable is connected.
+            status, reply = g.sh("ping 10.0.2.2", timeout=30)
+            self.check(f"p{port}: WAN ping has no reply", status == 1 and "bad address" not in reply)
             st, macs = g.sh("cat /sys/class/net/eth1/address")
             wan_mac = bytes.fromhex(macs.split()[0].replace(":", ""))
         finally:
