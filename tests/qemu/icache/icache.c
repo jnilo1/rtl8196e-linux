@@ -3,15 +3,10 @@
  * icache.c - QEMU TCG plugin: RLX4181 L1 I-cache model for placement studies.
  *
  * Simulates the instruction cache only: 2 ways x 512 sets x 16-byte lines
- * (16 KiB; colour = address modulo 8 KiB), indexed and tagged by the
- * guest-physical address (taken from the host address of the guest RAM,
- * which keeps the low 21 bits). Fetches inside the I-MEM window
- * [imem_lo, imem_hi) bypass the cache and never miss.
- *
- * Counting is split into intervals by a trigger PC (ksys_sync: the guest
- * runs `sync` between phases). At each trigger the plugin appends the
- * interval's counters and its per-line kernel miss histogram to out=FILE,
- * then resets them. The cache state itself is never reset.
+ * (16 KiB). QEMU supplies host RAM pointers as physical address proxies.
+ * Check kernel set indices on executed fetches. I-MEM bypasses the cache.
+ * A trigger at version_proc_show closes an interval before its first
+ * instruction. The cache stays warm across intervals.
  *
  * Args: trigger=0xADDR imem_lo=0xADDR imem_hi=0xADDR out=FILE
  *       evict=lru|fifo|rand (default lru)
@@ -32,12 +27,18 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 enum { EV_LRU, EV_FIFO, EV_RAND };
 
 typedef struct {
-    uint64_t pline;     /* guest-physical line address (low 21 bits exact) */
-    uint32_t vaddr;     /* guest virtual address of the first insn */
-    uint16_t ninsn;     /* insns of this TB inside the line */
-    uint8_t kernel;     /* vaddr >= 0x80000000 */
-    uint8_t imem;       /* inside the I-MEM window */
-} LineRun;
+    uint64_t pline;
+    uint32_t pc;
+    bool first;
+    bool missing;
+} Instruction;
+
+static GPtrArray *blocks;
+static uint32_t previous;
+static uint64_t previous_line;
+static bool previous_imem;
+static bool have_previous;
+static GRand *rng;
 
 static uint64_t tags[SETS][WAYS];
 static uint8_t valid[SETS][WAYS];
@@ -78,7 +79,7 @@ static int access_line(uint64_t pline)
     } else if (!valid[set][1]) {
         w = 1;
     } else if (evict == EV_RAND) {
-        w = rand() & 1;
+        w = g_rand_int(rng) & 1;
     } else {
         w = order[set];
     }
@@ -105,99 +106,144 @@ static void dump(void)
     fflush(out);
     interval++;
     k_fetch = k_miss = k_insn = u_fetch = u_miss = u_insn = i_fetch = i_insn = 0;
+    colour_mismatch = 0;
     g_hash_table_remove_all(kmiss);
     g_hash_table_remove_all(kfetch);
 }
 
-static void exec_line(unsigned int vcpu, void *udata)
+static void execute(unsigned int cpu, void *data)
 {
-    LineRun *r = udata;
-    if (r->imem) {
-        i_fetch++;
-        i_insn += r->ninsn;
+    const Instruction *insn = data;
+    uint32_t pc = insn->pc;
+    bool kernel = pc >= 0x80000000u;
+    bool imem = pc >= imem_lo && pc < imem_hi;
+    bool boundary = trig && pc == trig;
+
+    if (boundary) {
+        dump();
+    }
+    /* A TB can exit before its last instruction. Only count callbacks
+     * that ran, and split a fetch at an interval or I-MEM boundary. */
+    bool fetch = boundary || insn->first || !have_previous ||
+                 pc != previous + 4 || !(pc & (LINE - 1)) ||
+                 insn->pline != previous_line || imem != previous_imem;
+    previous = pc;
+    previous_line = insn->pline;
+    previous_imem = imem;
+    have_previous = true;
+    if (imem) {
+        i_insn++;
+        i_fetch += fetch;
         return;
     }
-    int m = access_line(r->pline);
-    if (r->kernel) {
-        uint32_t vl = r->vaddr & ~(LINE - 1);
+    if (kernel) {
+        k_insn++;
+    } else {
+        u_insn++;
+    }
+    if (!fetch) {
+        return;
+    }
+    if (insn->missing || (kernel && ((insn->pline ^ pc) & 0x1ff0))) {
+        colour_mismatch++;
+    }
+    int miss = access_line(insn->pline);
+    if (kernel) {
+        uint32_t line = pc & ~(LINE - 1);
         k_fetch++;
-        k_insn += r->ninsn;
-        k_miss += m;
-        bump(kfetch, vl);
-        if (m) {
-            bump(kmiss, vl);
+        k_miss += miss;
+        bump(kfetch, line);
+        if (miss) {
+            bump(kmiss, line);
         }
     } else {
         u_fetch++;
-        u_insn += r->ninsn;
-        u_miss += m;
+        u_miss += miss;
     }
 }
 
-static void exec_trigger(unsigned int vcpu, void *udata)
-{
-    dump();
-}
-
-static void tb_trans(struct qemu_plugin_tb *tb, void *udata)
+static void tb_trans(struct qemu_plugin_tb *tb, void *data)
 {
     size_t n = qemu_plugin_tb_n_insns(tb);
-    LineRun *cur = NULL;
+    Instruction *block = g_new(Instruction, n);
+    g_ptr_array_add(blocks, block);
     for (size_t i = 0; i < n; i++) {
         struct qemu_plugin_insn *insn = qemu_plugin_tb_get_insn(tb, i);
-        uint64_t va = qemu_plugin_insn_vaddr(insn);
-        uint64_t ha = (uint64_t)(uintptr_t)qemu_plugin_insn_haddr(insn);
-        if (trig && va == trig) {
-            qemu_plugin_register_vcpu_insn_exec_cb(insn, exec_trigger, QEMU_PLUGIN_CB_NO_REGS, NULL);
-        }
-        if (!cur || (va & (LINE - 1)) == 0) {
-            cur = g_new0(LineRun, 1);
-            cur->pline = ha & ~(uint64_t)(LINE - 1);
-            cur->vaddr = (uint32_t)va;
-            cur->kernel = (uint32_t)va >= 0x80000000u;
-            cur->imem = (uint32_t)va >= imem_lo && (uint32_t)va < imem_hi;
-            if (cur->kernel && ha && ((ha ^ va) & 0x1fff)) {
-                colour_mismatch++;
-            }
-            qemu_plugin_register_vcpu_insn_exec_cb(insn, exec_line, QEMU_PLUGIN_CB_NO_REGS, cur);
-        }
-        cur->ninsn++;
+        uintptr_t ha = (uintptr_t)qemu_plugin_insn_haddr(insn);
+        block[i] = (Instruction) {
+            .pc = (uint32_t)qemu_plugin_insn_vaddr(insn),
+            .pline = ha & ~(uint64_t)(LINE - 1),
+            .first = i == 0,
+            .missing = !ha,
+        };
+        qemu_plugin_register_vcpu_insn_exec_cb(insn, execute,
+                                              QEMU_PLUGIN_CB_NO_REGS, &block[i]);
     }
 }
 
-static void at_exit(void *p)
+static void flush_blocks(void *data)
+{
+    g_ptr_array_set_size(blocks, 0);
+}
+
+static void at_exit(void *data)
 {
     dump();
     fclose(out);
+    g_ptr_array_free(blocks, true);
+    g_hash_table_destroy(kmiss);
+    g_hash_table_destroy(kfetch);
+    g_rand_free(rng);
 }
 
 QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_t *info,
                                            int argc, char **argv)
 {
     const char *path = "icache.out";
+    if (!info->system_emulation || info->system.smp_vcpus != 1) {
+        return -1;
+    }
     for (int i = 0; i < argc; i++) {
-        char *v = strchr(argv[i], '=');
-        if (!v) {
-            continue;
+        const char *arg = argv[i];
+        if (g_str_has_prefix(arg, "out=")) {
+            path = arg + 4;
+        } else if (!strcmp(arg, "evict=rand")) {
+            evict = EV_RAND;
+        } else if (!strcmp(arg, "evict=fifo")) {
+            evict = EV_FIFO;
+        } else if (!strcmp(arg, "evict=lru")) {
+            evict = EV_LRU;
+        } else {
+            const char *v = strchr(arg, '=');
+            char *end;
+            if (!v || !v[1]) {
+                return -1;
+            }
+            uint64_t value = g_ascii_strtoull(v + 1, &end, 0);
+            if (*end || value > UINT32_MAX || (value & 3)) {
+                return -1;
+            }
+            if (g_str_has_prefix(arg, "trigger=")) {
+                trig = value;
+            } else if (g_str_has_prefix(arg, "imem_lo=")) {
+                imem_lo = value;
+            } else if (g_str_has_prefix(arg, "imem_hi=")) {
+                imem_hi = value;
+            } else {
+                return -1;
+            }
         }
-        *v++ = 0;
-        if (!strcmp(argv[i], "trigger")) {
-            trig = strtoull(v, NULL, 0);
-        } else if (!strcmp(argv[i], "imem_lo")) {
-            imem_lo = strtoull(v, NULL, 0);
-        } else if (!strcmp(argv[i], "imem_hi")) {
-            imem_hi = strtoull(v, NULL, 0);
-        } else if (!strcmp(argv[i], "out")) {
-            path = v;
-        } else if (!strcmp(argv[i], "evict")) {
-            evict = !strcmp(v, "rand") ? EV_RAND : !strcmp(v, "fifo") ? EV_FIFO : EV_LRU;
-        }
+    }
+    if (imem_hi < imem_lo || imem_hi - imem_lo > 16384) {
+        return -1;
     }
     out = fopen(path, "w");
     if (!out) {
         return -1;
     }
-    srand(1);
+    rng = g_rand_new_with_seed(1);
+    blocks = g_ptr_array_new_with_free_func(g_free);
+    qemu_plugin_register_flush_cb(id, flush_blocks, NULL);
     kmiss = g_hash_table_new(NULL, NULL);
     kfetch = g_hash_table_new(NULL, NULL);
     qemu_plugin_register_vcpu_tb_trans_cb(id, tb_trans, NULL);
