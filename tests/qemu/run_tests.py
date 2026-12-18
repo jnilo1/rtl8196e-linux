@@ -73,16 +73,17 @@ def ipv4_addrs(frame):
 class Guest:
     """One QEMU run: console on stdin/stdout, cables {port: slirp options}."""
 
-    def __init__(self, qemu, out, logdir, name, kernel, dtb, lanport, cables):
+    def __init__(self, qemu, out, logdir, name, kernel, dtb, lanport, cables, extra_args=(), forward=True):
         self.dir = logdir / name
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.tcp = free_port()
+        self.tcp = free_port() if forward else None
         # the cable in lanport is the machine's -nic; the others are -netdev pN=ID
         nets, machine = [], f"rtl8196e,lanport={lanport}"
         for port, opts in sorted(cables.items()):
             nid = "lan" if port == lanport else f"p{port}"
             if port == lanport:
-                nets += ["-nic", f"user,id=lan,{opts},hostfwd=tcp:127.0.0.1:{self.tcp}-192.168.1.1:23"]
+                redirect = f",hostfwd=tcp:127.0.0.1:{self.tcp}-192.168.1.1:23" if forward else ""
+                nets += ["-nic", f"user,id=lan,{opts}{redirect}"]
             else:
                 nets += ["-netdev", f"user,id={nid},{opts}"]
                 machine += f",p{port}={nid}"
@@ -90,7 +91,7 @@ class Guest:
         cmd = [str(qemu), "-M", machine, "-m", "32", "-display", "none", "-monitor", "none",
                "-serial", "stdio", "-kernel", str(out / kernel), "-dtb", str(out / dtb),
                "-initrd", str(out / "initramfs.cpio"),
-               "-append", "console=ttyS0,38400 loglevel=7 rdinit=/init", *nets]
+               "-append", "console=ttyS0,38400 loglevel=7 rdinit=/init", *nets, *extra_args]
         (self.dir / "cmd.txt").write_text(" ".join(cmd) + "\n")
         self.log = open(self.dir / "console.log", "wb")
         self.buf = b""

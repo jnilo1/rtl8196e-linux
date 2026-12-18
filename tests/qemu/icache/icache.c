@@ -12,6 +12,7 @@
  *       evict=lru|fifo|rand (default lru)
  */
 #include <glib.h>
+#include <zlib.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +30,7 @@ enum { EV_LRU, EV_FIFO, EV_RAND };
 typedef struct {
     uint64_t pline;
     uint32_t pc;
+    uint32_t token;
     bool first;
     bool missing;
 } Instruction;
@@ -89,8 +91,68 @@ static int access_line(uint64_t pline)
     return 1;
 }
 
+/* A trace contains only guest PCs and opaque, set-preserving line IDs.
+ * Finish each file before publishing its interval. A killed guest may
+ * leave an incomplete .part file after the last requested interval. */
+static const char *trace;
+static GHashTable *lines;
+static gzFile stream;
+static uint32_t run_pc, run_token, run_length;
+
+static uint32_t token(uint64_t line)
+{
+    gpointer key = (gpointer)(uintptr_t)line;
+    unsigned tag = GPOINTER_TO_UINT(g_hash_table_lookup(lines, key));
+    if (!tag) {
+        tag = g_hash_table_size(lines) + 1;
+        if (tag > UINT32_MAX / SETS) {
+            g_error("too many physical lines");
+        }
+        g_hash_table_insert(lines, key, GUINT_TO_POINTER(tag));
+    }
+    return tag * SETS + (line / LINE) % SETS;
+}
+
+static void write_run(void)
+{
+    if (!run_length) {
+        return;
+    }
+    if (!stream) {
+        char *tmp = g_strdup_printf("%s.part", trace);
+        stream = gzopen(tmp, "wb1");
+        g_free(tmp);
+        if (!stream || gzwrite(stream, "RLX1", 4) != 4) {
+            g_error("cannot open I-cache trace");
+        }
+    }
+    /* The low two PC bits encode the number of instructions minus one. */
+    uint32_t pair[] = { GUINT32_TO_LE(run_pc | (run_length - 1)),
+                        GUINT32_TO_LE(run_token) };
+    if (gzwrite(stream, pair, sizeof(pair)) != sizeof(pair)) {
+        g_error("cannot write I-cache trace");
+    }
+    run_length = 0;
+}
+
+static void finish_trace(void)
+{
+    write_run();
+    if (stream) {
+        char *tmp = g_strdup_printf("%s.part", trace);
+        char *name = g_strdup_printf("%s.%u.gz", trace, interval);
+        if (gzclose(stream) != Z_OK || rename(tmp, name)) {
+            g_error("cannot close I-cache trace");
+        }
+        stream = NULL;
+        g_free(tmp);
+        g_free(name);
+    }
+}
+
 static void dump(void)
 {
+    finish_trace();
     GHashTableIter it;
     gpointer k, v;
     fprintf(out, "interval %u k_fetch %" PRIu64 " k_miss %" PRIu64 " k_insn %" PRIu64
@@ -127,6 +189,14 @@ static void execute(unsigned int cpu, void *data)
     bool fetch = boundary || insn->first || !have_previous ||
                  pc != previous + 4 || !(pc & (LINE - 1)) ||
                  insn->pline != previous_line || imem != previous_imem;
+    if (trace) {
+        if (fetch) {
+            write_run();
+            run_pc = pc;
+            run_token = insn->token;
+        }
+        run_length++;
+    }
     previous = pc;
     previous_line = insn->pline;
     previous_imem = imem;
@@ -174,6 +244,7 @@ static void tb_trans(struct qemu_plugin_tb *tb, void *data)
             .pc = (uint32_t)qemu_plugin_insn_vaddr(insn),
             .pline = ha & ~(uint64_t)(LINE - 1),
             .first = i == 0,
+            .token = trace ? token(ha & ~(uint64_t)(LINE - 1)) : 0,
             .missing = !ha,
         };
         qemu_plugin_register_vcpu_insn_exec_cb(insn, execute,
@@ -194,6 +265,7 @@ static void at_exit(void *data)
     g_hash_table_destroy(kmiss);
     g_hash_table_destroy(kfetch);
     g_rand_free(rng);
+    g_hash_table_destroy(lines);
 }
 
 QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_t *info,
@@ -207,6 +279,8 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
         const char *arg = argv[i];
         if (g_str_has_prefix(arg, "out=")) {
             path = arg + 4;
+        } else if (g_str_has_prefix(arg, "trace=") && arg[6]) {
+            trace = arg + 6;
         } else if (!strcmp(arg, "evict=rand")) {
             evict = EV_RAND;
         } else if (!strcmp(arg, "evict=fifo")) {
@@ -237,6 +311,10 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
     if (imem_hi < imem_lo || imem_hi - imem_lo > 16384) {
         return -1;
     }
+    if (trace && (imem_lo != imem_hi || evict != EV_LRU)) {
+        return -1;
+    }
+    lines = g_hash_table_new(NULL, NULL);
     out = fopen(path, "w");
     if (!out) {
         return -1;
