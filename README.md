@@ -22,6 +22,7 @@ kernel/
   scripts/                 maintenance tools (extract_patches.sh)
 docs/                      PORTING.md: what carries over to a new kernel line, how to debug a port
 tests/qemu/                QEMU Ethernet regression tests and optional I-cache replay
+ci/image/                  build image: toolchain, patched QEMU, cache tools (ghcr)
 ```
 
 ## Toolchain
@@ -95,6 +96,29 @@ own setup script may.
 
 The QEMU tests (`tests/qemu/`) are optional; only they need QEMU's build
 dependencies: `ninja-build pkg-config libglib2.0-dev libslirp-dev python3-venv`.
+
+## Build image
+
+`ci/image/Dockerfile` puts all of the above in one image, for CI jobs here and in
+the firmwares: the Lexra toolchain built from `toolchain/` (sources checked, recipe
+fingerprint recorded), `qemu-system-mips` from `tests/qemu/build_qemu.sh`, the cache
+tools of `tests/qemu/icache/` (`QEMU_KIT`), and the host side of the I-MEM replay
+campaign (`ip`, `tc`, `iperf3`, `mksquashfs`, OpenMP, `rootlesskit`). It installs
+packages inside the image only, never on a host.
+
+The image is published as `ghcr.io/jnilo1/rtl8196e-linux-build:<tag>` by
+`.github/workflows/build-image.yml`, after it has built the QEMU test kernels and
+passed `tests/qemu/run_tests.py`. The tag is printed by `ci/image/image_tag.sh`:
+the first 12 digits of the toolchain recipe fingerprint, then 12 digits of a hash of
+every file the image is built from. It depends on content only, so a firmware
+computes it from the platform revision it pins and gets that exact image. A
+published tag is never rebuilt or overwritten.
+
+```bash
+image=ghcr.io/jnilo1/rtl8196e-linux-build:$(ci/image/image_tag.sh)
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src "$image" \
+    sh -c 'tests/qemu/build.sh && tests/qemu/run_tests.py'
+```
 
 ## QEMU and I-MEM placement
 

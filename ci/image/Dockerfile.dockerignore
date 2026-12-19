@@ -1,0 +1,11 @@
+# Build context of ci/image/Dockerfile (the repository root): only the files
+# the image is built from. ci/image/image_tag.sh hashes the same files (its
+# INPUTS): change both together.
+*
+!toolchain/
+toolchain/**/*.md
+!tests/qemu/build_qemu.sh
+!tests/qemu/qemu/
+!tests/qemu/icache/build.sh
+!tests/qemu/icache/icache.c
+!tests/qemu/icache/replay.cpp
