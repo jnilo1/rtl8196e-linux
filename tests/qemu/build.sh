@@ -8,6 +8,7 @@
 #   n302r.dtb     dts/rtl8196e-totolink-n302r-plus.dts: eth0 = ports 1-4, eth1 = port 0
 #   lidl.dtb      the platform's rtl8196e.dts: eth0 = port 4
 #   initramfs.cpio  static BusyBox and init (a shell on ttyS0 and on TCP port 23)
+#   dmem.elf      dmem/dmem.S: the D-MEM copy sequence of imem.S, bare-metal
 #
 # Linux host, with the Lexra toolchain found as kernel/build_kernel.sh finds it
 # (on PATH, else TOOLCHAIN_DIR, else x-tools/mips-lexra-linux-musl), plus the
@@ -79,6 +80,10 @@ dtb() {
 dtb "$HERE/dts/rtl8196e-totolink-n302r-plus.dts" n302r
 dtb "$tree/arch/mips/boot/dts/realtek/rtl8196e.dts" lidl
 
+# D-MEM model check: a bare-metal program, no kernel (dmem/dmem.S)
+$X-gcc -nostdlib -static -mno-abicalls -fno-pic -G0 -Wl,--build-id=none \
+  -T "$HERE/dmem/dmem.ld" -o "$OUT/dmem.elf" "$HERE/dmem/dmem.S"
+
 # BusyBox
 SRC=$OUT/src
 mkdir -p "$SRC"
@@ -117,4 +122,4 @@ cc -O2 -o "$OUT/gen_init_cpio" "$tree/usr/gen_init_cpio.c"
     "$SRC/$BUSYBOX/busybox.links"
 } > "$OUT/initramfs.list"
 "$OUT/gen_init_cpio" "$OUT/initramfs.list" > "$OUT/initramfs.cpio"
-ls -l "$OUT"/vmlinux-on "$OUT"/vmlinux-off "$OUT"/n302r.dtb "$OUT"/lidl.dtb "$OUT"/initramfs.cpio
+ls -l "$OUT"/vmlinux-on "$OUT"/vmlinux-off "$OUT"/n302r.dtb "$OUT"/lidl.dtb "$OUT"/initramfs.cpio "$OUT"/dmem.elf
