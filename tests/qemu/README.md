@@ -13,6 +13,8 @@ tests/qemu/run_tests.py n302r-wan --logs /tmp/logs   # one test, keeping its con
 
 ## I-MEM and cache studies
 
+The [D-cache kit](dcache/README.md) counts data-cache misses by kernel symbol, to weigh a D-MEM placement. It is exploratory and stands apart from the tests below.
+
 Both test kernels start with zero bytes in I-MEM, even when the calling
 shell exports a firmware policy. The names `on` and `off` refer only to
 the second Ethernet interface. Build a separate candidate tree and use the
@@ -36,7 +38,7 @@ QEMU starts the CPU at the ELF entry with the UHI convention: `a0 = -2` and `a1`
 
 ## The model
 
-The patches in `qemu/` add the Lexra RLX4181 CPU (`-cpu rlx4181`) and the `rtl8196e` machine to QEMU v11.1.4. `0001` to `0005` come from [openwrt-totolink-n302r](https://github.com/leon-wbr/openwrt-totolink-n302r) (`emu/qemu/` at commit `c95e689f6422c61cdcc29e53988d0a19bebdb228`, where `0005` is the second of two patches numbered `0004`); `0006` (direct boot) and `0007` (D-MEM) were written for this repository. In that repository the model also boots a real N302R flash through the stock bootloader. Its `docs/emulator.md` describes every modelled block. The patches are vendored here, not fetched from there, so that a commit of this repository pins the exact model its tests ran on and the review covers the code that runs. They are GPL-2.0-or-later, as QEMU is.
+The patches in `qemu/` add the Lexra RLX4181 CPU (`-cpu rlx4181`) and the `rtl8196e` machine to QEMU v11.1.4. `0001` to `0005` come from [openwrt-totolink-n302r](https://github.com/leon-wbr/openwrt-totolink-n302r) (`emu/qemu/` at commit `c95e689f6422c61cdcc29e53988d0a19bebdb228`, where `0005` is the second of two patches numbered `0004`); `0006` (direct boot), `0007` (D-MEM) and `0008` (a register description for the Lexra CPUs, so that a plugin can read the general registers) were written for this repository. In that repository the model also boots a real N302R flash through the stock bootloader. Its `docs/emulator.md` describes every modelled block. The patches are vendored here, not fetched from there, so that a commit of this repository pins the exact model its tests ran on and the review covers the code that runs. They are GPL-2.0-or-later, as QEMU is.
 
 What the tests rely on:
 
