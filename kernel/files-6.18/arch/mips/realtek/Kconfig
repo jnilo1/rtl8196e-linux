@@ -105,7 +105,8 @@ config RTL8196E_DCACHE_PROBE
 
 	  Nothing runs at boot.  The sweep executes only on an explicit read of
 	  /proc/rtl8196e_dcache_probe (mode 0400).  Each timed batch masks
-	  interrupts, for up to a few milliseconds when every load misses.
+	  interrupts for at most 2400 loads: a fraction of a millisecond if
+	  a miss costs about 100 ns, which is not known before the probe runs.
 
 	  This is measurement scaffolding, not a feature.  Say N for
 	  production; enable it only for a probe campaign.

@@ -44,10 +44,13 @@
  * ------
  * Nothing runs at boot. The sweep executes only on an explicit read of
  * /proc/rtl8196e_dcache_probe (mode 0400, root only). Each timed batch runs
- * under local_irq_save(): 2000 traversals of at most 12 lines, so up to a few
- * milliseconds when every load misses (the miss penalty is not known; that
- * is what the probe reads). Masking interrupts does not stop the clocksource
- * but defers clockevents, as in icache_probe.c. The arena is only read.
+ * under local_irq_save(): 200 traversals of at most 12 lines, 2400 loads. The
+ * miss penalty is not known (it is what the probe reads), so neither is the
+ * longest batch: about a quarter of a millisecond if a miss costs 100 ns.
+ * icache_probe.c runs 2000 traversals; the batch is ten times shorter here
+ * because the board is a gateway in service, whose UART must not
+ * overrun while interrupts are masked. Masking interrupts does not stop the
+ * clocksource but defers clockevents. The arena is only read.
  */
 
 #include <linux/kernel.h>
@@ -65,7 +68,7 @@
 
 #define LINE_BYTES	16		/* documented D-cache line */
 #define REPS		9		/* odd, so the median is a real sample */
-#define ITERS		2000		/* traversals inside one timed batch */
+#define ITERS		200		/* traversals inside one timed batch */
 
 /*
  * Candidate way sizes for an 8 KB cache: direct-mapped -> 8 KB, 2-way -> 4 KB,
@@ -135,7 +138,7 @@ static u64 time_lines(unsigned long base, unsigned long step, int n)
 		local_irq_restore(flags);
 		/*
 		 * No hardware 64-bit divide on this core: use div_u64(). The
-		 * divisor is ITERS * n, at most 2000 * 12, so it fits u32.
+		 * divisor is ITERS * n, at most 200 * 12, so it fits u32.
 		 */
 		samples[r] = div_u64((t1 - t0) * 1000ull,
 				     (u32)ITERS * (u32)n);
