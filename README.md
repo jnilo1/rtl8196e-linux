@@ -140,13 +140,25 @@ of kernel lines.
 
 - **MAJOR**: a change a consumer must adapt to — a variable renamed or removed, a
   binding changed incompatibly, a kernel line retired.
-- **MINOR**: something added or moved forward — a kernel line, a board, a driver or
-  driver feature, a new point release of a kernel line, a toolchain update.
-- **PATCH**: a fix that changes no interface.
+- **MINOR**: something added that breaks nothing — a kernel line, a board, a driver or
+  a driver feature, a patch that brings a feature, an optional build variable or
+  I-MEM tool, a toolchain update (consumers rebuild their toolchain).
+- **PATCH**: a change a consumer takes by moving its pin and nothing else — a new
+  point release of a kernel line, a fix (in a driver or elsewhere), a patch
+  regenerated without a change of content, documentation.
+
+What decides the level is the nature of the change, not where it lands: a driver fix
+is a PATCH, a new driver feature a MINOR. A driver's own version (`rcN`, see its
+`DESIGN.md`) is a separate numbering.
+
+The number does not name the kernels it carries. From v1.3.1 on, the tag message and
+the GitHub release title name them (`git tag -n`: `v1.3.1  Linux 6.18.69, 7.3.10`);
+`kernel/lines.tsv` at the tagged commit is the reference.
 
 A firmware pins an exact commit (rtl8196e-gateway: `platform.pin`) and names the tag it
 corresponds to. v1.0.0 is the port of rtl8196e-gateway v4.8.2 with the 6.18.66 and
-7.3.7 lines.
+7.3.7 lines. Up to v1.3.0 these rules ranked a new point release as a MINOR; it is a
+PATCH from then on.
 
 ## Licensing
 
