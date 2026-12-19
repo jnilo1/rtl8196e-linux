@@ -139,7 +139,7 @@ of `kernel/build_kernel.sh`, the format of `kernel/lines.tsv`, the symbols of
 of kernel lines.
 
 - **MAJOR**: a change a consumer must adapt to — a variable renamed or removed, a
-  binding changed incompatibly, a kernel line retired.
+  binding changed incompatibly, a long-term kernel line retired.
 - **MINOR**: something added that breaks nothing — a kernel line, a board, a driver or
   a driver feature, a patch that brings a feature, an optional build variable or
   I-MEM tool, a toolchain update (consumers rebuild their toolchain).
@@ -150,6 +150,11 @@ of kernel lines.
 What decides the level is the nature of the change, not where it lands: a driver fix
 is a PATCH, a new driver feature a MINOR. A driver's own version (`rcN`, see its
 `DESIGN.md`) is a separate numbering.
+
+Of the kernel lines, only one on a kernel.org long-term series (6.18 today) is part of
+the interface the version describes. A line that follows the latest stable series (7.3
+today) is not: replacing it with the next series, when it reaches end of life, is a
+MINOR, and a consumer that builds it adapts at that point.
 
 The number does not name the kernels it carries. From v1.3.1 on, the tag message and
 the GitHub release title name them (`git tag -n`: `v1.3.1  Linux 6.18.69, 7.3.10`);
