@@ -34,8 +34,21 @@
  *              w_load .. w_store ..             accesses in the window
  *              uncached ..                      KSEG1 and device accesses
  *              inval_line .. inval_all ..       invalidations seen
- *   D <KSEG0 line> <accesses> <misses>          per cached KSEG0 data line
+ *   D <KSEG0 line> <accesses> <misses> <first> <inval> <capacity> <conflict>
+ *                                               per cached KSEG0 data line
+ *   P <pc> <accesses> <misses> <first> <inval> <capacity> <conflict>
+ *          <sp_accesses> <sp_misses>            per instruction that accessed
+ *                                               cached memory (kernel or user)
+ *   S <set> <misses> <conflict>                 per set of the modelled cache
  *   end N
+ *
+ * Every miss of the modelled cache gets one class, in this order:
+ *   first     the line was never accessed before (since the plugin started);
+ *   inval     the line was dropped by an invalidation since its last access
+ *             (cache 0x15 on that line, or a CCTL flush while it was held);
+ *   capacity  a fully associative LRU cache of the same size would also miss;
+ *   conflict  that fully associative cache would have held the line.
+ * sp_* count the accesses whose base register is $sp (stack frames).
  */
 #include <glib.h>
 #include <inttypes.h>
@@ -68,18 +81,123 @@ static unsigned interval;
 
 static uint64_t k_load, k_store, k_miss, u_load, u_store, u_miss;
 static uint64_t w_load, w_store, uncached, inval_line, inval_all;
-static GHashTable *dacc;            /* KSEG0 line -> accesses */
-static GHashTable *dmiss;           /* KSEG0 line -> misses */
+
+/* fully associative LRU shadow of the same size, for the capacity/conflict split */
+#define FA_N (SIZE / LINE)
+static uint64_t fa_line[FA_N];
+static int fa_prev[FA_N], fa_next[FA_N], fa_head = -1, fa_tail = -1, fa_free[FA_N], fa_nfree;
+static GHashTable *fa_map;          /* physical line number -> slot + 1 */
+
+/* one bit per physical line: seen once, and invalidated since its last access */
+#define PHYS_LINES ((256u << 20) / LINE)
+static uint8_t *seen, *invpend;
+
+struct pcstat {
+    uint64_t acc, miss, first, inval, cap, conf, sp_acc, sp_miss;
+};
+struct linestat {
+    uint32_t acc, miss, first, inval, cap, conf;
+};
+static GHashTable *pcs;             /* pc -> struct pcstat */
+static GHashTable *lines;           /* KSEG0 line -> struct linestat */
+static uint64_t set_miss[MAX_SETS], set_conf[MAX_SETS];
 
 static struct qemu_plugin_register *gpr[32];
 static GByteArray *regbuf;
 static uint32_t cctl;
 
-static void bump(GHashTable *h, uint32_t line)
+static bool bit_get(const uint8_t *map, uint64_t pline)
 {
-    gpointer key = GUINT_TO_POINTER(line);
-    guint v = GPOINTER_TO_UINT(g_hash_table_lookup(h, key));
-    g_hash_table_insert(h, key, GUINT_TO_POINTER(v + 1));
+    uint64_t n = pline / LINE;
+
+    return n < PHYS_LINES && (map[n / 8] >> (n % 8)) & 1;
+}
+
+static void bit_put(uint8_t *map, uint64_t pline, bool on)
+{
+    uint64_t n = pline / LINE;
+
+    if (n >= PHYS_LINES) {
+        return;
+    }
+    if (on) {
+        map[n / 8] |= 1u << (n % 8);
+    } else {
+        map[n / 8] &= ~(1u << (n % 8));
+    }
+}
+
+static void fa_unlink(int i)
+{
+    if (fa_prev[i] >= 0) {
+        fa_next[fa_prev[i]] = fa_next[i];
+    } else {
+        fa_head = fa_next[i];
+    }
+    if (fa_next[i] >= 0) {
+        fa_prev[fa_next[i]] = fa_prev[i];
+    } else {
+        fa_tail = fa_prev[i];
+    }
+}
+
+static void fa_push_head(int i)
+{
+    fa_prev[i] = -1;
+    fa_next[i] = fa_head;
+    if (fa_head >= 0) {
+        fa_prev[fa_head] = i;
+    }
+    fa_head = i;
+    if (fa_tail < 0) {
+        fa_tail = i;
+    }
+}
+
+/* Returns 1 on a miss of the fully associative shadow; the line is in it afterwards. */
+static int fa_access(uint64_t pline)
+{
+    gpointer key = GUINT_TO_POINTER((guint)(pline / LINE));
+    int i = GPOINTER_TO_INT(g_hash_table_lookup(fa_map, key)) - 1;
+
+    if (i >= 0) {
+        fa_unlink(i);
+        fa_push_head(i);
+        return 0;
+    }
+    if (fa_nfree) {
+        i = fa_free[--fa_nfree];
+    } else {
+        i = fa_tail;
+        fa_unlink(i);
+        g_hash_table_remove(fa_map, GUINT_TO_POINTER((guint)(fa_line[i] / LINE)));
+    }
+    fa_line[i] = pline;
+    g_hash_table_insert(fa_map, key, GINT_TO_POINTER(i + 1));
+    fa_push_head(i);
+    return 1;
+}
+
+static void fa_drop(uint64_t pline)
+{
+    gpointer key = GUINT_TO_POINTER((guint)(pline / LINE));
+    int i = GPOINTER_TO_INT(g_hash_table_lookup(fa_map, key)) - 1;
+
+    if (i >= 0) {
+        fa_unlink(i);
+        g_hash_table_remove(fa_map, key);
+        fa_free[fa_nfree++] = i;
+    }
+}
+
+static void fa_reset(void)
+{
+    g_hash_table_remove_all(fa_map);
+    fa_head = fa_tail = -1;
+    fa_nfree = FA_N;
+    for (int i = 0; i < FA_N; i++) {
+        fa_free[i] = FA_N - 1 - i;
+    }
 }
 
 /* Returns 1 on a miss; the line is in the cache afterwards. */
@@ -121,6 +239,25 @@ static void drop_line(uint64_t pline)
             valid[set][w] = 0;
         }
     }
+    fa_drop(pline);
+    bit_put(invpend, pline, true);
+}
+
+/* A whole-cache invalidation: every line either cache held is now pending. */
+static void drop_all(void)
+{
+    for (unsigned s = 0; s < sets; s++) {
+        for (unsigned w = 0; w < ways; w++) {
+            if (valid[s][w]) {
+                bit_put(invpend, (tags[s][w] * sets + s) * LINE, true);
+            }
+        }
+    }
+    for (int i = fa_head; i >= 0; i = fa_next[i]) {
+        bit_put(invpend, fa_line[i], true);
+    }
+    memset(valid, 0, sizeof(valid));
+    fa_reset();
 }
 
 static void dump(void)
@@ -134,18 +271,33 @@ static void dump(void)
             " inval_line %" PRIu64 " inval_all %" PRIu64 "\n",
             interval, k_load, k_store, k_miss, u_load, u_store, u_miss,
             w_load, w_store, uncached, inval_line, inval_all);
-    g_hash_table_iter_init(&it, dacc);
+    g_hash_table_iter_init(&it, lines);
     while (g_hash_table_iter_next(&it, &k, &v)) {
-        guint m = GPOINTER_TO_UINT(g_hash_table_lookup(dmiss, k));
-        fprintf(out, "D %08x %u %u\n", GPOINTER_TO_UINT(k), GPOINTER_TO_UINT(v), m);
+        const struct linestat *l = v;
+        fprintf(out, "D %08x %u %u %u %u %u %u\n", GPOINTER_TO_UINT(k),
+                l->acc, l->miss, l->first, l->inval, l->cap, l->conf);
+    }
+    g_hash_table_iter_init(&it, pcs);
+    while (g_hash_table_iter_next(&it, &k, &v)) {
+        const struct pcstat *p = v;
+        fprintf(out, "P %08x %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
+                " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n", GPOINTER_TO_UINT(k),
+                p->acc, p->miss, p->first, p->inval, p->cap, p->conf, p->sp_acc, p->sp_miss);
+    }
+    for (unsigned s = 0; s < sets; s++) {
+        if (set_miss[s]) {
+            fprintf(out, "S %u %" PRIu64 " %" PRIu64 "\n", s, set_miss[s], set_conf[s]);
+        }
     }
     fprintf(out, "end %u\n", interval);
     fflush(out);
     interval++;
     k_load = k_store = k_miss = u_load = u_store = u_miss = 0;
     w_load = w_store = uncached = inval_line = inval_all = 0;
-    g_hash_table_remove_all(dacc);
-    g_hash_table_remove_all(dmiss);
+    g_hash_table_remove_all(lines);
+    g_hash_table_remove_all(pcs);
+    memset(set_miss, 0, sizeof(set_miss));
+    memset(set_conf, 0, sizeof(set_conf));
 }
 
 static bool kseg0(uint32_t a)
@@ -160,7 +312,8 @@ static bool kseg1(uint32_t a)
 
 static void mem(unsigned int cpu, qemu_plugin_meminfo_t info, uint64_t vaddr64, void *data)
 {
-    uint32_t pc = GPOINTER_TO_UINT(data);
+    uint32_t pc = GPOINTER_TO_UINT(data) & ~1u;
+    bool on_sp = GPOINTER_TO_UINT(data) & 1;
     uint32_t vaddr = vaddr64;
     bool store = qemu_plugin_mem_is_store(info);
     bool kernel = pc >= 0x80000000u;
@@ -192,20 +345,66 @@ static void mem(unsigned int cpu, qemu_plugin_meminfo_t info, uint64_t vaddr64, 
         u_load++;
     }
     phys = qemu_plugin_hwaddr_phys_addr(hw);
+    struct pcstat *ps = g_hash_table_lookup(pcs, GUINT_TO_POINTER(pc));
+    if (!ps) {
+        ps = g_new0(struct pcstat, 1);
+        g_hash_table_insert(pcs, GUINT_TO_POINTER(pc), ps);
+    }
     /* an access is within one line unless it is unaligned across two */
     for (uint32_t v = vaddr & ~(LINE - 1); v <= (last & ~(LINE - 1)); v += LINE) {
         uint64_t pline = (phys & ~(uint64_t)(LINE - 1)) + (v - (vaddr & ~(LINE - 1)));
         int miss = access_line(pline);
+        int fa_miss = fa_access(pline);
+        bool first = !bit_get(seen, pline), inval = bit_get(invpend, pline);
+        struct linestat *ls = NULL;
 
+        bit_put(seen, pline, true);
+        bit_put(invpend, pline, false);
         if (kernel) {
             k_miss += miss;
         } else {
             u_miss += miss;
         }
+        ps->acc++;
+        ps->sp_acc += on_sp;
         if (kseg0(v)) {
-            bump(dacc, v);
-            if (miss) {
-                bump(dmiss, v);
+            ls = g_hash_table_lookup(lines, GUINT_TO_POINTER(v));
+            if (!ls) {
+                ls = g_new0(struct linestat, 1);
+                g_hash_table_insert(lines, GUINT_TO_POINTER(v), ls);
+            }
+            ls->acc++;
+        }
+        if (!miss) {
+            continue;
+        }
+        unsigned set = (pline / LINE) % sets;
+        ps->miss++;
+        ps->sp_miss += on_sp;
+        set_miss[set]++;
+        if (ls) {
+            ls->miss++;
+        }
+        if (first) {
+            ps->first++;
+            if (ls) {
+                ls->first++;
+            }
+        } else if (inval) {
+            ps->inval++;
+            if (ls) {
+                ls->inval++;
+            }
+        } else if (fa_miss) {
+            ps->cap++;
+            if (ls) {
+                ls->cap++;
+            }
+        } else {
+            ps->conf++;
+            set_conf[set]++;
+            if (ls) {
+                ls->conf++;
             }
         }
     }
@@ -254,7 +453,7 @@ static void cctl_write(unsigned int cpu, void *data)
         g_error("dcache: cannot read the source register of mtc0 CCTL");
     }
     if (value & ~cctl & (CCTL_DINVAL | CCTL_DWB_INVAL)) {
-        memset(valid, 0, sizeof(valid));
+        drop_all();
         inval_all++;
     }
     cctl = value;
@@ -277,12 +476,19 @@ static void tb_trans(struct qemu_plugin_tb *tb, void *data)
         if (trig && pc == trig) {
             qemu_plugin_register_vcpu_insn_exec_cb(insn, boundary, QEMU_PLUGIN_CB_NO_REGS, NULL);
         }
+        uint32_t op = 0;
+        bool word = qemu_plugin_insn_size(insn) == 4 && qemu_plugin_insn_data(insn, raw, 4) == 4;
+
+        if (word) {
+            op = (uint32_t)raw[0] << 24 | raw[1] << 16 | raw[2] << 8 | raw[3];
+        }
+        /* loads and stores (opcodes 0x20-0x2e) based on $sp are stack accesses */
+        bool on_sp = word && op >> 26 >= 0x20 && op >> 26 <= 0x2e && ((op >> 21) & 31) == 29;
         qemu_plugin_register_vcpu_mem_cb(insn, mem, QEMU_PLUGIN_CB_NO_REGS, QEMU_PLUGIN_MEM_RW,
-                                         GUINT_TO_POINTER(pc));
-        if (qemu_plugin_insn_size(insn) != 4 || qemu_plugin_insn_data(insn, raw, 4) != 4) {
+                                         GUINT_TO_POINTER(pc | on_sp));
+        if (!word) {
             continue;
         }
-        uint32_t op = (uint32_t)raw[0] << 24 | raw[1] << 16 | raw[2] << 8 | raw[3];
         if (op >> 26 == OP_CACHE && ((op >> 16) & 31) == CACHE_DCACHE_FLUSH) {
             qemu_plugin_register_vcpu_insn_exec_cb(insn, cache_op, QEMU_PLUGIN_CB_R_REGS,
                                                   GUINT_TO_POINTER(op));
@@ -315,8 +521,11 @@ static void at_exit(void *data)
 {
     dump();
     fclose(out);
-    g_hash_table_destroy(dacc);
-    g_hash_table_destroy(dmiss);
+    g_hash_table_destroy(lines);
+    g_hash_table_destroy(pcs);
+    g_hash_table_destroy(fa_map);
+    g_free(seen);
+    g_free(invpend);
     g_byte_array_free(regbuf, true);
 }
 
@@ -368,8 +577,12 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
     if (!out) {
         return -1;
     }
-    dacc = g_hash_table_new(NULL, NULL);
-    dmiss = g_hash_table_new(NULL, NULL);
+    lines = g_hash_table_new_full(NULL, NULL, NULL, g_free);
+    pcs = g_hash_table_new_full(NULL, NULL, NULL, g_free);
+    fa_map = g_hash_table_new(NULL, NULL);
+    fa_reset();
+    seen = g_malloc0(PHYS_LINES / 8);
+    invpend = g_malloc0(PHYS_LINES / 8);
     regbuf = g_byte_array_new();
     qemu_plugin_register_vcpu_init_cb(id, vcpu_init, NULL);
     qemu_plugin_register_vcpu_tb_trans_cb(id, tb_trans, NULL);

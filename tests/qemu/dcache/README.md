@@ -59,6 +59,22 @@ The interval of the workload, between two reads of `/proc/version`:
   to 8 KiB, with the misses and the accesses they carry.
 - the 15 static symbols with the most misses.
 
+The raw plugin output (`out=` file, format in the header of `dcache.c`) holds
+more than this report reads. Every miss gets one class:
+
+- **first** — the line was never touched before;
+- **inval** — the line was dropped by `cache 0x15` or a CCTL flush since its
+  last access;
+- **capacity** — a fully associative LRU cache of the same 8 KiB would miss
+  too;
+- **conflict** — only the set mapping causes it.
+
+The classes are counted per data line (`D`), per instruction (`P`, with the
+`$sp`-based accesses apart) and per set (`S`). Payload passes after a DMA
+invalidate show up as `inval`. A working set larger than the cache shows up
+as `capacity`. Only `conflict` is what a different placement or colouring
+could remove.
+
 `--window LO:HI` gives the plugin a candidate placement: accesses to that
 KSEG0 range bypass the cache and are counted as `w_load` and `w_store`. The
 window is a what-if of the plugin. The guest does not turn D-MEM on and the
