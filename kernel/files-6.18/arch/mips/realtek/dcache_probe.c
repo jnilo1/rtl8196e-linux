@@ -40,11 +40,24 @@
  *    loads only; the loop body is checked to hold a single load (see
  *    touch_lines()).
  *
+ * Timer resolution
+ * ----------------
+ * The rtl819x clocksource runs at 25 kHz: ktime_get_ns() moves in 40 us
+ * steps, longer than most batches here (200 traversals of 1 to 12 loads).
+ * A median of batch timings would keep that quantisation. Each point is
+ * instead the sum of BATCHES batch durations divided by the loads they
+ * made, and every batch starts after a random spin with interrupts enabled,
+ * so its start falls at a uniform phase within a tick. A quantised duration
+ * is then an unbiased estimate of the true one, and the error of the sum
+ * shrinks as the square root of BATCHES. Conflict and control batches
+ * alternate, so a slow drift hits both alike.
+ *
  * Safety
  * ------
  * Nothing runs at boot. The sweep executes only on an explicit read of
  * /proc/rtl8196e_dcache_probe (mode 0400, root only). Each timed batch runs
- * under local_irq_save(): 200 traversals of at most 12 lines, 2400 loads. The
+ * under local_irq_save(): 200 traversals of at most 12 lines, 2400 loads;
+ * the random spin between batches runs with interrupts enabled. The
  * miss penalty is not known (it is what the probe reads), so neither is the
  * longest batch: about a quarter of a millisecond if a miss costs 100 ns.
  * icache_probe.c runs 2000 traversals; the batch is ten times shorter here
@@ -59,7 +72,8 @@
 #include <linux/seq_file.h>
 #include <linux/mm.h>
 #include <linux/gfp.h>
-#include <linux/sort.h>
+#include <linux/random.h>
+#include <linux/sched.h>
 #include <linux/ktime.h>
 #include <linux/math64.h>
 #include <linux/irqflags.h>
@@ -67,8 +81,9 @@
 #include <asm/page.h>
 
 #define LINE_BYTES	16		/* documented D-cache line */
-#define REPS		9		/* odd, so the median is a real sample */
+#define BATCHES		64		/* timed batches summed per point */
 #define ITERS		200		/* traversals inside one timed batch */
+#define DITHER_SPINS	32768		/* upper bound of the pre-batch spin */
 
 /*
  * Candidate way sizes for an 8 KB cache: direct-mapped -> 8 KB, 2-way -> 4 KB,
@@ -111,40 +126,56 @@ static noinline void touch_lines(unsigned long base, unsigned long step,
 	} while (--iters);
 }
 
-static int cmp_u64(const void *x, const void *y)
+/*
+ * Register-only spin of a random length, interrupts enabled: it moves the
+ * start of the next batch to a random phase of the 40 us clocksource tick.
+ */
+static noinline void dither(void)
 {
-	u64 a = *(const u64 *)x, b = *(const u64 *)y;
+	u32 i = get_random_u32_below(DITHER_SPINS);
 
-	return (a > b) - (a < b);
+	while (i--)
+		barrier();
+}
+
+/* One timed batch: ITERS traversals, interrupts masked. Returns ns. */
+static u64 time_batch(unsigned long base, unsigned long step, int n)
+{
+	unsigned long flags;
+	u64 t0, t1;
+
+	touch_lines(base, step, n, 4);	/* warm the lines back in */
+	dither();
+	local_irq_save(flags);
+	t0 = ktime_get_ns();
+	touch_lines(base, step, n, ITERS);
+	t1 = ktime_get_ns();
+	local_irq_restore(flags);
+	return t1 - t0;
 }
 
 /*
- * One timed batch: ITERS traversals, interrupts masked. Returns picoseconds
- * per load, so integer arithmetic keeps resolution.
+ * Conflict minus control, in picoseconds per load, from BATCHES alternating
+ * batches of each. No hardware 64-bit divide on this core: use div_u64().
+ * The divisor is BATCHES * ITERS * n, at most 64 * 200 * 12, so it fits u32.
  */
-static u64 time_lines(unsigned long base, unsigned long step, int n)
+static s64 time_pair(unsigned long base, unsigned long stride, int n)
 {
-	u64 samples[REPS];
-	unsigned long flags;
-	u64 t0, t1;
+	u64 sum_c = 0, sum_k = 0;
+	u32 loads = (u32)BATCHES * ITERS * (u32)n;
 	int r;
 
-	for (r = 0; r < REPS; r++) {
-		touch_lines(base, step, n, 4);	/* warm the lines back in */
-		local_irq_save(flags);
-		t0 = ktime_get_ns();
-		touch_lines(base, step, n, ITERS);
-		t1 = ktime_get_ns();
-		local_irq_restore(flags);
+	for (r = 0; r < BATCHES; r++) {
+		sum_c += time_batch(base, stride, n);
+		sum_k += time_batch(base, stride + LINE_BYTES, n);
 		/*
-		 * No hardware 64-bit divide on this core: use div_u64(). The
-		 * divisor is ITERS * n, at most 200 * 12, so it fits u32.
+		 * A full sweep takes seconds on a PREEMPT_NONE kernel whose
+		 * soft-lockup detector panics: yield between pairs.
 		 */
-		samples[r] = div_u64((t1 - t0) * 1000ull,
-				     (u32)ITERS * (u32)n);
+		cond_resched();
 	}
-	sort(samples, REPS, sizeof(samples[0]), cmp_u64, NULL);
-	return samples[REPS / 2];
+	return (s64)div_u64(sum_c * 1000ull, loads) -
+	       (s64)div_u64(sum_k * 1000ull, loads);
 }
 
 static struct probe_arena arena;
@@ -194,8 +225,8 @@ static int dcache_probe_show(struct seq_file *m, void *v)
 	seq_printf(m, "arena  va 0x%08lx  phys 0x%08lx-0x%08lx  %lu KB (order %u)\n",
 		   (unsigned long)arena.va, phys_lo, phys_hi,
 		   arena.size >> 10, arena.order);
-	seq_printf(m, "batch  %d traversals, median of %d, IRQs masked\n",
-		   ITERS, REPS);
+	seq_printf(m, "batch  %d traversals, IRQs masked; %d dithered batches summed per point\n",
+		   ITERS, BATCHES);
 	seq_printf(m, "line   %d bytes assumed\n\n", LINE_BYTES);
 
 	seq_puts(m, "Values are ps/load: CONFLICT lines minus MATCHED CONTROL.\n"
@@ -221,7 +252,6 @@ static int dcache_probe_show(struct seq_file *m, void *v)
 						   + base_offsets[oi];
 				int n = lines[li];
 				unsigned long need;
-				u64 tc, tk;
 
 				/* the control's last line is the furthest load */
 				need = (unsigned long)(n - 1) * (stride + LINE_BYTES)
@@ -231,9 +261,8 @@ static int dcache_probe_show(struct seq_file *m, void *v)
 					continue;
 				}
 
-				tc = time_lines(base, stride, n);
-				tk = time_lines(base, stride + LINE_BYTES, n);
-				seq_printf(m, "%8lld", (long long)tc - (long long)tk);
+				seq_printf(m, "%8lld",
+					   (long long)time_pair(base, stride, n));
 			}
 			seq_puts(m, "\n");
 		}
