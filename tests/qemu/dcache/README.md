@@ -29,14 +29,17 @@ for ways in 1 2 4; do "$kit/dcache/capture.py" "$work/ways-$ways" --ways $ways; 
 | Size | 8 KiB | RTL8196E datasheet; `c-lexra.c` |
 | Line | 16 bytes | `c-lexra.c`, `cpu-feature-overrides.h` |
 | Write policy | write-back | `c-lexra.c` |
-| Associativity | **unknown** | no source; `ways=1`, `2` or `4`, default 2 |
-| Replacement | LRU | assumed |
+| Associativity | 2 ways of 4 KiB | measured: `dcache_probe.c` on a Lidl board, 2026-12-20; `ways=2` is the default, `1` and `4` stay selectable |
+| Replacement | LRU | consistent with the board (LRU or FIFO: a cyclic walk cannot tell them apart) |
 | Store miss | fills the line | assumed |
 | Indexing | physical | assumed |
 
-Until a probe on a board settles the associativity (as `icache_probe.c` did
-for the I-cache), read a result under the three values: a conclusion that
-holds for all three does not depend on it.
+The probe read the associativity on a board as `icache_probe.c` did for the
+I-cache: a conflict step at three lines for strides of 4, 8 and 16 KiB, at
+five for 2 KiB, and a partial step at ten for 1 KiB, matching 2 ways of 4 KiB
+with LRU or FIFO replacement. A conflict miss cost about 192 ns per load. The
+probe reads KSEG0 and only loads, so it says nothing of the indexing mode or
+of what a store miss does.
 
 Invalidations are followed from the instructions the kernel runs:
 `cache 0x15, off(base)` drops one line, and a 0 → 1 edge of `CCTL` bit 0 or

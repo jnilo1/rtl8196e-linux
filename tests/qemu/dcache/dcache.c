@@ -4,11 +4,13 @@
  *
  * Counts the data-cache misses of loads and stores, and which kernel data
  * lines take them. The cache is 8 KiB with 16-byte lines (datasheet and
- * c-lexra.c). Its associativity has no source: ways= selects 1, 2 or 4, and a
- * study reads the result under each.
+ * c-lexra.c). It is 2-way: dcache_probe.c on a Lidl board shows a step at
+ * three lines for strides of 4, 8 and 16 KiB, so ways=2 is the default and
+ * 1 or 4 remain for what-if studies.
  *
- * What the model assumes, none of it compared with a board:
- *   - LRU replacement, physically indexed;
+ * What the board measurement supports: 2 ways, and LRU (or FIFO) replacement,
+ * which a cyclic walk cannot tell apart. What the model assumes beyond it:
+ *   - LRU rather than FIFO, physically indexed;
  *   - a store miss fills the line, as a load miss does (write-allocate);
  *   - KSEG1 and device accesses do not touch the cache;
  *   - "cache 0x15, off(base)" drops one line and a 0 -> 1 edge of CCTL bit 0
