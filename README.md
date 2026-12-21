@@ -23,6 +23,7 @@ kernel/
 docs/                      PORTING.md: what carries over to a new kernel line, how to debug a port
 tests/qemu/                QEMU Ethernet regression tests and optional I-cache replay
 ci/image/                  build image: toolchain, patched QEMU, cache tools (ghcr)
+ci/watch/                  kernel watch: new kernel.org releases, CVEs on compiled files
 ```
 
 ## Toolchain
@@ -119,6 +120,22 @@ image=ghcr.io/jnilo1/rtl8196e-linux-build:$(ci/image/image_tag.sh)
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src "$image" \
     sh -c 'tests/qemu/build.sh && tests/qemu/run_tests.py'
 ```
+
+## Kernel watch
+
+`.github/workflows/kernel-watch.yml` checks kernel.org every hour for a new
+point release of each line in `kernel/lines.tsv` (`releases.json`, a few
+seconds). When a series has a new release or reaches end of life, it builds
+the reference configuration of every line still behind, at its pinned version,
+in the build image, and lists the files it compiles (`ci/watch/kernel_deps.py`).
+`ci/watch/kernel_watch.py` then crosses them with the kernel CNA records
+(kernel.org `vulns.git`): the CVEs fixed since the pinned version that touch a
+compiled file, network stack first.
+
+The report is a single issue labelled `kernel-watch`, rewritten in place. A
+comment mentioning the owner, which GitHub mails, is posted only for a new
+release or an end of life; a bump that catches up rewrites the report without
+one. The watch informs only: it changes no file and starts no bump.
 
 ## QEMU and I-MEM placement
 

@@ -1,0 +1,124 @@
+name: Kernel watch
+
+# Watches kernel.org for new point releases of the lines in kernel/lines.tsv.
+# GitHub cannot be told when kernel.org publishes, so the check runs every
+# hour; it reads releases.json and takes seconds.
+#
+# When a line's series has a new release, or is end of life, the job also:
+#   - builds the reference configuration of every line still behind, at its
+#     pinned version, in the build image (ghcr, tag from ci/image/image_tag.sh),
+#     and lists the files it compiles (ci/watch/kernel_deps.py);
+#   - crosses them with the kernel CNA records of vulns.git: the CVEs fixed
+#     since the pinned version that touch a compiled file;
+#   - rewrites the report, one issue labelled kernel-watch, and posts a comment
+#     mentioning the owner, which GitHub mails.
+# When the pinned versions change (a bump landed), the report is rewritten
+# without a comment. The issue is created at the first report and stays open;
+# closing or reopening it would notify too.
+#
+# It informs only: it changes no file and starts no bump. Scheduled workflows
+# run from the default branch.
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: kernel-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: kernel.org point releases
+    if: github.repository == 'jnilo1/rtl8196e-linux'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LABEL: kernel-watch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check kernel.org against kernel/lines.tsv
+        id: check
+        run: |
+          set -euo pipefail
+          number=$(gh issue list --label "$LABEL" --state open --limit 1 --json number --jq '.[0].number // empty')
+          : > "$RUNNER_TEMP/previous.md"
+          if [ -n "$number" ]; then gh issue view "$number" --json body --jq .body > "$RUNNER_TEMP/previous.md"; fi
+          python3 ci/watch/kernel_watch.py check --previous "$RUNNER_TEMP/previous.md" \
+            --out-json "$RUNNER_TEMP/state.json"
+          state=$RUNNER_TEMP/state.json
+          {
+            echo "issue=$number"
+            echo "refresh=$(jq -r .refresh "$state")"
+            echo "notify=$(jq -r .notify "$state")"
+            echo "behind=$(jq -r '.behind | join(" ")' "$state")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: List the files the reference build of each line behind compiles
+        if: steps.check.outputs.refresh == 'true' && steps.check.outputs.behind != ''
+        env:
+          BEHIND: ${{ steps.check.outputs.behind }}
+        run: |
+          set -euo pipefail
+          image=ghcr.io/${{ github.repository_owner }}/rtl8196e-linux-build:$(sh ci/image/image_tag.sh)
+          mkdir -p "$RUNNER_TEMP/deps"
+          for line in $BEHIND; do
+            docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e KERNEL="$line" -e BOARD=lidl \
+              -v "$PWD:/src" -w /src "$image" kernel/build_kernel.sh vmlinux > "$RUNNER_TEMP/build-$line.log" 2>&1 \
+              || { tail -n 40 "$RUNNER_TEMP/build-$line.log"; exit 1; }
+            docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src "$image" \
+              python3 ci/watch/kernel_deps.py "kernel/linux-$line-rtl8196e" \
+              --config "kernel/configs/reference-$line.config" > "$RUNNER_TEMP/deps/$line.txt"
+            sed -n 3p "$RUNNER_TEMP/deps/$line.txt"
+          done
+
+      - name: Fetch the kernel CVE records (JSON files only)
+        if: steps.check.outputs.refresh == 'true' && steps.check.outputs.behind != ''
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse \
+            https://git.kernel.org/pub/scm/linux/security/vulns.git "$RUNNER_TEMP/vulns"
+          git -C "$RUNNER_TEMP/vulns" sparse-checkout set --no-cone '/cve/published/**/*.json'
+          echo "$(find "$RUNNER_TEMP/vulns/cve/published" -name '*.json' | wc -l) CVE records"
+
+      - name: Write the report and update the issue
+        if: steps.check.outputs.refresh == 'true'
+        env:
+          ISSUE: ${{ steps.check.outputs.issue }}
+          NOTIFY: ${{ steps.check.outputs.notify }}
+          BEHIND: ${{ steps.check.outputs.behind }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          state=$RUNNER_TEMP/state.json
+          mkdir -p "$RUNNER_TEMP/deps" "$RUNNER_TEMP/vulns"
+          python3 ci/watch/kernel_watch.py report --state "$state" --deps-dir "$RUNNER_TEMP/deps" \
+            --vulns "$RUNNER_TEMP/vulns" --out-md "$RUNNER_TEMP/body.md"
+          cat "$RUNNER_TEMP/body.md" >> "$GITHUB_STEP_SUMMARY"
+          title=$(jq -r .title "$state")
+          number=$ISSUE
+          if [ -z "$number" ]; then
+            if [ -z "$BEHIND" ]; then echo "up to date and no report yet: nothing to do"; exit 0; fi
+            gh label create "$LABEL" --color 5319e7 --force \
+              --description "Kernel watch report (single issue)" >/dev/null
+            url=$(gh issue create --title "$title" --body-file "$RUNNER_TEMP/body.md" --label "$LABEL")
+            number=${url##*/}
+          else
+            gh issue edit "$number" --title "$title" --body-file "$RUNNER_TEMP/body.md" >/dev/null
+          fi
+          if [ "$NOTIFY" = true ]; then
+            {
+              echo "@$OWNER new kernel.org release:"
+              echo
+              jq -r '.new[] | "- " + .' "$state"
+              jq -r '.lines[] | select(.cves != null)
+                | "- \(.line): \(.cves) CVEs fixed since \(.pinned) touch compiled files (\(.network) in the network stack)"' "$state"
+            } > "$RUNNER_TEMP/comment.md"
+            gh issue comment "$number" --body-file "$RUNNER_TEMP/comment.md"
+          fi
