@@ -58,7 +58,16 @@ point releases it carries; driver versions are those of the driver's own
   check of kernel.org against `kernel/lines.tsv`. On a new point release or an
   end of life, it builds the reference configuration of each line behind and
   lists the CVEs fixed since the pinned version that touch a compiled file, in
-  a single issue labelled `kernel-watch`. It changes no file.
+  a single issue labelled `kernel-watch`. It changes no file. A new release of
+  the long-term line starts the kernel bump.
+- Kernel bump (`ci/bump/`, `.github/workflows/kernel-bump.yml`): tries the
+  patch sets on the new point releases, rewrites a patch that only applies
+  with an offset or fuzz, checks each line moved (patch lint, reference
+  builds for every board, QEMU tests) in the build image, then publishes.
+  When every patch applies unchanged, it commits the bump on `main`, tags the
+  PATCH release, publishes it and merges `main` into `dev`; rewritten patches
+  arrive as a pull request (a draft for fuzz), a patch that does not apply as
+  an issue. The long-term line leads, and the others never hold it back.
 - This changelog.
 
 ### Changed
@@ -67,7 +76,8 @@ point releases it carries; driver versions are those of the driver's own
   a MINOR; what decides the level is the nature of a change, not the directory
   it touches. Only the long-term line (6.18) is part of the versioned
   interface: replacing the line that follows the latest stable series (7.3) is
-  a MINOR.
+  a MINOR. A PATCH that only moves kernel lines is tagged by the kernel bump
+  workflow; every other release by the maintainer.
 - Ethernet documentation (`DESIGN.md` §3 and invariant 11, `SPECIFICATIONS.md`,
   `AUDIT.md` F2, the comment on `struct rtl8196e_pkthdr_slot`): the hardware
   D-cache line is 16 bytes, measured on the SoC; `L1_CACHE_BYTES` (32) is the

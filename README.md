@@ -25,6 +25,7 @@ CHANGELOG.md               what each release changes, and what is not released y
 tests/qemu/                QEMU Ethernet regression tests and optional I-cache replay
 ci/image/                  build image: toolchain, patched QEMU, cache tools (ghcr)
 ci/watch/                  kernel watch: new kernel.org releases, CVEs on compiled files
+ci/bump/                   kernel bump: move the lines to new point releases, PATCH release
 ```
 
 ## Toolchain
@@ -136,7 +137,37 @@ compiled file, network stack first.
 The report is a single issue labelled `kernel-watch`, rewritten in place. A
 comment mentioning the owner, which GitHub mails, is posted only for a new
 release or an end of life; a bump that catches up rewrites the report without
-one. The watch informs only: it changes no file and starts no bump.
+one. The watch changes no file. A new release of the long-term line (the first
+row of `lines.tsv`) also starts the kernel bump below.
+
+## Kernel bump
+
+`.github/workflows/kernel-bump.yml` moves the lines to their latest point
+release and publishes the PATCH release that carries them. The long-term line
+leads; the other lines come along when they can and never hold it back.
+
+1. `ci/bump/prepare.sh` tries every patch set on the new release
+   (`ci/bump/kernel_bump.py refresh`, tarball checked against kernel.org's
+   `sha256sums.asc`). A patch that applies only with an offset or fuzz is
+   rewritten as the diff of its one file, and the rewritten set must apply with
+   neither and give the same files. The bump commit (`lines.tsv`, the rewritten
+   patches, a `CHANGELOG.md` section) goes to the branch `ci/kernel-bump`.
+2. For each line that moves, in the build image: `kernel/lint_patches.sh`, the
+   reference configuration built for every board, `tests/qemu`.
+3. `ci/bump/publish.sh`, after green checks only:
+
+| Patches on the new release | Result |
+|---|---|
+| all apply unchanged | `main` fast-forwards to the bump, tag `vX.Y.Z+1` ("Linux 6.18.70, 7.3.10"), GitHub release from the `CHANGELOG.md` section, `main` merged into `dev` |
+| some rewritten (offset) | pull request to `main`; merging it tags and releases the same way |
+| some rewritten (fuzz) | draft pull request: the rewritten hunks need review |
+| a hunk does not apply | issue (label `kernel-bump`) for that line; a rejected long-term line stops the bump |
+| checks fail | issue, nothing published |
+
+A bump starts only from a tagged `main`, so a release made by the workflow
+holds nothing but kernel point releases. The merge into `dev` keeps `dev`'s
+`CHANGELOG.md` and inserts the release section into it, then checks that
+`dev`'s patch sets still apply to the new versions before pushing.
 
 ## QEMU and I-MEM placement
 
@@ -201,6 +232,10 @@ MINOR, and a consumer that builds it adapts at that point.
 The number does not name the kernels it carries. From v1.3.1 on, the tag message and
 the GitHub release title name them (`git tag -n`: `v1.3.1  Linux 6.18.69, 7.3.10`);
 `kernel/lines.tsv` at the tagged commit is the reference.
+
+The maintainer tags releases, except a PATCH that only moves kernel lines to
+new point releases: `.github/workflows/kernel-bump.yml` tags and publishes
+that one (see "Kernel bump").
 
 A firmware pins an exact commit (rtl8196e-gateway: `platform.pin`) and names the tag it
 corresponds to. v1.0.0 is the port of rtl8196e-gateway v4.8.2 with the 6.18.66 and

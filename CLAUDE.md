@@ -13,7 +13,7 @@ Everything in this repository is written in **English**: code, comments, documen
 - Conventional Commits (`feat(eth): …`, `fix(irqchip): …`, `docs: …`, `chore: …`).
 - No `Co-Authored-By` trailer.
 - Commit only when asked.
-- Versions are tagged by the maintainer, following README.md "Versioning" (semantic, on the consumer interface).
+- Versions are tagged by the maintainer, following README.md "Versioning" (semantic, on the consumer interface). The one exception is a PATCH that only moves kernel lines to new point releases: `.github/workflows/kernel-bump.yml` commits it on `main`, tags it, publishes it and merges `main` into `dev` (README.md, "Kernel bump"). Do not tag or rewrite such a release by hand; a bump whose patches needed rewriting arrives as a pull request to `main`.
 - `CHANGELOG.md`: a change a consumer can notice (kernel point release, driver, interface, toolchain, CI artefact, documentation they rely on) adds its entry under `## [Unreleased]` in the same commit. A release renames that heading to `## [X.Y.Z] - <date>`, names the kernel point releases it carries, and updates the compare links at the bottom; its GitHub release notes are taken from that section.
 
 ## Scope

@@ -13,7 +13,9 @@ when a latest version or an end of life appears that the previous report (the
 hidden state at the end of the issue body) did not name: that is the event
 that mails the maintainer. "refresh" is also set when the pinned versions
 changed (a bump landed): the report is rewritten, silently. "behind" lists the
-lines pinned below kernel.org.
+lines pinned below kernel.org. "bump" is set when the new release is one of the
+long-term line (first row of lines.tsv): the workflow then starts the kernel
+bump workflow.
 
 report: for every line behind, the release dates of the missing versions
 (kernel.org tarball index), then the CVE records of the kernel CNA (vulns.git,
@@ -81,9 +83,12 @@ def check(args):
         if eol and line not in seen_eol:
             new.append(f"{line}: the series is end of life or no longer listed by kernel.org")
     pinned = {l["line"]: l["pinned"] for l in lines}
+    # The long-term line (first row) drives a release: a new release of it
+    # starts the kernel bump workflow.
+    bump = bool(lines) and lines[0]["behind"] and seen.get(lines[0]["line"]) != lines[0]["latest"]
     state = {"date": dt.datetime.now(dt.timezone.utc).date().isoformat(), "lines": lines,
              "behind": [l["line"] for l in lines if l["behind"]], "new": new,
-             "notify": bool(new), "refresh": bool(new) or prev.get("pinned") != pinned,
+             "notify": bool(new), "bump": bump, "refresh": bool(new) or prev.get("pinned") != pinned,
              "title": title(lines)}
     Path(args.out_json).write_text(json.dumps(state, indent=2) + "\n")
     print(state["title"])

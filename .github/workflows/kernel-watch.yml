@@ -16,8 +16,10 @@ name: Kernel watch
 # without a comment. The issue is created at the first report and stays open;
 # closing or reopening it would notify too.
 #
-# It informs only: it changes no file and starts no bump. Scheduled workflows
-# run from the default branch.
+# It changes no file. A new release of the long-term line (first row of
+# lines.tsv) also starts the kernel bump workflow (kernel-bump.yml), which
+# moves the lines and releases them when their patches still apply. Scheduled
+# workflows run from the default branch.
 
 on:
   schedule:
@@ -27,6 +29,7 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: write     # start kernel-bump.yml
 
 concurrency:
   group: kernel-watch
@@ -59,7 +62,12 @@ jobs:
             echo "refresh=$(jq -r .refresh "$state")"
             echo "notify=$(jq -r .notify "$state")"
             echo "behind=$(jq -r '.behind | join(" ")' "$state")"
+            echo "bump=$(jq -r .bump "$state")"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Start the kernel bump
+        if: steps.check.outputs.bump == 'true'
+        run: gh workflow run kernel-bump.yml --ref main
 
       - name: List the files the reference build of each line behind compiles
         if: steps.check.outputs.refresh == 'true' && steps.check.outputs.behind != ''
