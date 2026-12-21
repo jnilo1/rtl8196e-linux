@@ -93,4 +93,22 @@ config RTL8196E_ICACHE_PROBE
 	  This is measurement scaffolding, not a feature.  Say N for
 	  production; enable it only for a probe campaign.
 
+config RTL8196E_DCACHE_PROBE
+	bool "D-cache geometry probe (diagnostic, /proc trigger)"
+	default n
+	help
+	  Build a diagnostic that measures the data-cache geometry --
+	  associativity and effective conflict penalty -- by timing loads
+	  from lines of a KSEG0 arena that share a set.  It is the data
+	  counterpart of the I-cache probe, with the same instrument and the
+	  same read-out.
+
+	  Nothing runs at boot.  The sweep executes only on an explicit read of
+	  /proc/rtl8196e_dcache_probe (mode 0400).  Each timed batch masks
+	  interrupts for at most 2400 loads: a fraction of a millisecond if
+	  a miss costs about 100 ns, which is not known before the probe runs.
+
+	  This is measurement scaffolding, not a feature.  Say N for
+	  production; enable it only for a probe campaign.
+
 endif
