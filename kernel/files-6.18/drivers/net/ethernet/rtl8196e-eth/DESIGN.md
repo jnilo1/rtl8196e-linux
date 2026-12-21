@@ -73,20 +73,26 @@ least 4-byte-aligned so the low bits are free). Every handover is
 `fields → wback → wmb() → ownership store (WRAP-preserving) → wmb()`.
 
 **Pkthdr false-sharing — cache-line-strided slots (driver 2.22).**
-`sizeof(rtl_pktHdr)` is 20 B but the L1 line is 32 B
-(`CONFIG_MIPS_L1_CACHE_SHIFT=5`), so a naive 20-B-strided pool packs two RX
-pkthdrs into one line. When the CPU rearms a descriptor (`ph_len`/`ph_flags`
-write, then `dma_cache_wback_inv(ph, 20)`) it writes the *whole* line back to
-DRAM — including bytes the ASIC may have just DMA-written into the adjacent
-descriptor, silently zeroing a live neighbour's `ph_len` and dropping a valid
-frame as `rx_bad_len`. The ownership protocol does not cover this: it is a
-geometry defect, not a logic one. The pkthdr pool is therefore
+`sizeof(rtl_pktHdr)` is 20 B but the RLX4181 D-cache line is 16 B
+(`c-lexra.c` sets `linesz = 16`; a cold-walk timing on the SoC gives one miss
+per 16 B), so in a naive 20-B-strided pool every line that holds the end of
+one RX pkthdr also holds the start of the next. The line size is the
+hardware's: `CONFIG_MIPS_L1_CACHE_SHIFT` (5, i.e. `L1_CACHE_BYTES` = 32) is
+only the kernel's alignment constant. When the CPU rearms a descriptor
+(`ph_len`/`ph_flags` write, then `dma_cache_wback_inv(ph, 20)`) it writes the
+*whole* line back to DRAM — including bytes the ASIC may have just
+DMA-written into the adjacent descriptor, silently zeroing a live
+neighbour's `ph_len` and dropping a valid frame as `rx_bad_len`. The
+ownership protocol does not cover this: it is a geometry defect, not a logic
+one. The pkthdr pool is therefore
 `struct rtl8196e_pkthdr_slot { struct rtl_pktHdr ph; } __aligned(L1_CACHE_BYTES)`
-— one descriptor per cache line, so a rearm can never touch a neighbour. Each
-ring entry carries a *pointer* to its descriptor, so the padding is free on
-the HW ABI; only the pool arithmetic and the `ptr_in_pool` stride change. The
-mbuf pool is `L1_CACHE_BYTES`-aligned at allocation for the same reason. (TX
-sharing was always benign — every mutable field is rewritten each submit.)
+— a 32-B slot, two whole 16-B lines per descriptor, so a rearm can never
+touch a neighbour. This holds as long as `L1_CACHE_BYTES` is a multiple of
+the 16-B line (shift 4 or more). Each ring entry carries a *pointer* to its
+descriptor, so the padding is free on the HW ABI; only the pool arithmetic
+and the `ptr_in_pool` stride change. The mbuf pool is
+`L1_CACHE_BYTES`-aligned at allocation for the same reason. (TX sharing was
+always benign — every mutable field is rewritten each submit.)
 
 Addresses programmed into HW (ring bases, `m_data`) are KSEG0/KSEG1
 *virtual* addresses — the ASIC ignores the top segment bits. Documented
@@ -431,10 +437,11 @@ down/up recovers).
     the sleep-in-atomic that fires under load (driver 2.22).
 11. **The pkthdr pool is cache-line-strided** —
     `struct rtl8196e_pkthdr_slot { rtl_pktHdr ph; } __aligned(L1_CACHE_BYTES)`,
-    one descriptor per 32-B line. A 20-B-packed pool false-shares adjacent RX
-    descriptors and lets a rearm's `wback` clobber a live neighbour written by
-    the ASIC (driver 2.22). `ptr_in_pool` must validate against the *slot*
-    stride, not `sizeof(rtl_pktHdr)`.
+    a 32-B slot of whole 16-B lines per descriptor (`L1_CACHE_BYTES` must
+    stay a multiple of the 16-B D-cache line). A 20-B-packed pool
+    false-shares adjacent RX descriptors and lets a rearm's `wback` clobber a
+    live neighbour written by the ASIC (driver 2.22). `ptr_in_pool` must
+    validate against the *slot* stride, not `sizeof(rtl_pktHdr)`.
 12. **Two switch-register defaults are load-bearing — never program them.**
     `AcptMaxLen` (PCR [2:1]) stays at its 1536 reset default (the driver's PCR
     RMWs preserve it) — writing it explicitly wedged the port. `AcceptL2Err`

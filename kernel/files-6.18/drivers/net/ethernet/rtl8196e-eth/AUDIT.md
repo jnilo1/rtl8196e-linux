@@ -315,7 +315,7 @@ F-series in §4.
 | Finding | Type | Sev | Resolution (driver) |
 |---|---|---|---|
 | **F1** — `tx_timeout` sleeps in atomic ctx | correctness | high | atomic callback → `swcore_reset_work` (2.22) |
-| **F2** — RX pkthdr false-sharing on 32-B lines | DMA geometry | medium | cache-line-strided pkthdr slots (2.22) |
+| **F2** — RX pkthdr false-sharing (20-B stride across 16-B lines) | DMA geometry | medium | cache-line-strided pkthdr slots (2.22) |
 | **F3** — coalesced kick strands a `SWCORE_OWNED` TX descriptor on an RX-silent link → phantom deep reset | robustness | medium | batch-end (`xmit_more` clear) `kick_drain` (2.22) |
 | **F4** — 1700-B RX buffers vs `MBUF_2048BYTES` | — | — | rejected: ingress max-len reset default is 1536, no overflow path (below) |
 | **F5** — blanket `CHECKSUM_UNNECESSARY` | integrity | medium | safe-default gated policy + `NETIF_F_RXCSUM` (2.23, §1.3); F5-A register variant rejected (below) |

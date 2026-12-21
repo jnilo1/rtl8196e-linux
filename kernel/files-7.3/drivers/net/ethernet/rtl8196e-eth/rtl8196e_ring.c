@@ -50,13 +50,13 @@ static inline void rtl8196e_desc_layout_check(void)
 }
 
 /*
- * Give each pkthdr its own cache line. At the native 20-byte stride two
- * neighbours share a 32-byte L1 line; the RX rearm writes ph_len/ph_flags
- * cached and then wback_inv(ph, 20) writes the whole line back, which would
- * clobber a switch DMA update to the neighbour landing in the fill->wback
- * window (observed as a spurious rx_bad_len drop). Padding to the cache line
- * removes the shared line without changing the 20-byte HW descriptor ABI.
- * The mbuf is already 32 bytes, so only the pkthdr pool needs this.
+ * Give each pkthdr whole cache lines of its own: the D-cache line is 16
+ * bytes, so at the native 20-byte stride neighbours share one. The RX rearm
+ * writes ph_len/ph_flags cached, then wback_inv(ph, 20) writes the shared
+ * line back and can clobber a switch DMA update to the neighbour landing in
+ * the fill->wback window (observed as a spurious rx_bad_len drop). Padding to
+ * L1_CACHE_BYTES (a multiple of the line) keeps the 20-byte HW descriptor
+ * ABI. The mbuf is already 32 bytes, so only the pkthdr pool needs this.
  */
 struct rtl8196e_pkthdr_slot {
 	struct rtl_pktHdr ph;

@@ -165,8 +165,9 @@ The four `.c` files build into `rtl8196e_eth.o` (`Makefile` in this directory).
   `NETIF_F_RXCSUM` remains in `hw_features`, so ethtool can force
   `CHECKSUM_NONE` globally. This policy intentionally accepts the historical
   software-TCP checksum cost in exchange for checksum integrity.
-- Descriptor geometry: each `rtl_pktHdr` occupies its own cache line
-  (`struct rtl8196e_pkthdr_slot`, `__aligned(L1_CACHE_BYTES)`) so an RX rearm
+- Descriptor geometry: each `rtl_pktHdr` occupies whole cache lines of its
+  own: a 32-B slot, two 16-B D-cache lines (`struct rtl8196e_pkthdr_slot`,
+  `__aligned(L1_CACHE_BYTES)`) so an RX rearm
   `wback_inv` cannot clobber a switch DMA update to a neighbouring pkthdr.
   The 20-byte HW descriptor ABI is unchanged; only the pool stride grows.
 
