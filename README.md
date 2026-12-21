@@ -229,8 +229,8 @@ the interface the version describes. A line that follows the latest stable serie
 today) is not: replacing it with the next series, when it reaches end of life, is a
 MINOR, and a consumer that builds it adapts at that point.
 
-The number does not name the kernels it carries. From v1.3.1 on, the tag message and
-the GitHub release title name them (`git tag -n`: `v1.3.1  Linux 6.18.69, 7.3.10`);
+The number does not name the kernels it carries. From v1.4.0 on, the tag message and
+the GitHub release title name them (`git tag -n`: `v1.4.0  Linux 6.18.68, 7.3.9`);
 `kernel/lines.tsv` at the tagged commit is the reference.
 
 The maintainer tags releases, except a PATCH that only moves kernel lines to

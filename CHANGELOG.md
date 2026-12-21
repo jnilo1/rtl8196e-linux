@@ -10,6 +10,11 @@ point releases it carries; driver versions are those of the driver's own
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-21
+
+Linux 6.18.68 and 7.3.9, as in v1.3.0. The toolchain recipe is unchanged
+(fingerprint `31e6f406`).
+
 ### Added
 
 - `kmalloc` is aligned to the 16-byte D-cache line of the RLX4181
@@ -218,7 +223,8 @@ on it. Linux 6.18.66 and 7.3.7.
 - **I-MEM tools** (`kernel/imem/`) and the porting guide (`docs/PORTING.md`).
 - License GPL-2.0-only; files with an SPDX header keep theirs.
 
-[Unreleased]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.3.0...dev
+[Unreleased]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.4.0...dev
+[1.4.0]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.0.1...v1.1.0
