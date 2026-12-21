@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Ethernet regression tests for rtl8196e-eth on the QEMU rtl8196e machine.
+"""Ethernet regression tests for rtl8196e-eth on the QEMU rtl8196e machine,
+and a check of the machine's D-MEM model.
 
 Direct boot: -kernel vmlinux -dtb DTB -initrd initramfs.cpio, no flash, no
 bootloader. Each switch port with a cable is a QEMU netdev (slirp); every
@@ -15,6 +16,8 @@ cable is captured to a pcap. What build.sh writes to OUT is booted:
              carries the other side's MAC or addresses
   single vmlinux-off (option off) with lidl.dtb: eth0 = port 4 and no eth1;
          carrier, ping and TCP over port 4
+  dmem   dmem.elf alone, no kernel: the SDRAM -> D-MEM copy sequence of
+         imem.S and what it relies on; the verdict is read on the console
 
   run_tests.py [--qemu PATH] [--out DIR] [--logs DIR] [TEST...]
 
@@ -24,6 +27,7 @@ standard library only; Linux and macOS hosts.
 import argparse
 import os
 import re
+import select
 import shutil
 import socket
 import struct
@@ -39,6 +43,7 @@ LAN = "net=192.168.1.0/24,host=192.168.1.2,restrict=on"
 WAN = "net=10.0.2.0/24,restrict=on"
 PVCR = (0x1B804A08, 0x1B804A0C, 0x1B804A10)   # PVIDs of ports 0/1, 2/3, 4/5
 BOOT_TIMEOUT = 120
+DMEM_TIMEOUT = 20
 
 
 def free_port():
@@ -261,15 +266,38 @@ class Runner:
         finally:
             g.stop()
 
+    def dmem(self):
+        """dmem.elf alone on the machine: it prints its verdict on the console and loops."""
+        print("dmem: dmem.elf, no kernel")
+        logdir = self.logs / "dmem"
+        logdir.mkdir(parents=True, exist_ok=True)
+        cmd = [str(self.qemu), "-M", "rtl8196e", "-m", "32", "-display", "none", "-monitor", "none",
+               "-serial", "stdio", "-kernel", str(self.out / "dmem.elf")]
+        (logdir / "cmd.txt").write_text(" ".join(cmd) + "\n")
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out, end = b"", time.monotonic() + DMEM_TIMEOUT
+        try:
+            os.set_blocking(proc.stdout.fileno(), False)
+            while time.monotonic() < end and proc.poll() is None and not re.search(rb"dmem: (PASS|FAIL .)", out):
+                select.select([proc.stdout], [], [], 0.2)
+                out += proc.stdout.read() or b""
+        finally:
+            proc.kill()
+            proc.wait()
+        (logdir / "console.log").write_bytes(out)
+        text = out.decode(errors="replace").replace("\r", "").strip()
+        self.check("dmem: dmem.elf reports PASS",
+                   "dmem: PASS" in text, text or "no verdict on the console")
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--qemu", default=os.environ.get("QEMU", HERE / "qemu-src/build/qemu-system-mips"), type=Path)
     ap.add_argument("--out", default=os.environ.get("OUT", HERE / "out"), type=Path)
     ap.add_argument("--logs", type=Path, help="keep console logs and captures here (default: a temporary directory)")
-    ap.add_argument("tests", nargs="*", help="n302r-lan-p1..p4, n302r-wan, single (default: all)")
+    ap.add_argument("tests", nargs="*", help="n302r-lan-p1..p4, n302r-wan, single, dmem (default: all)")
     args = ap.parse_args()
-    for f in ("vmlinux-on", "vmlinux-off", "n302r.dtb", "lidl.dtb", "initramfs.cpio"):
+    for f in ("vmlinux-on", "vmlinux-off", "n302r.dtb", "lidl.dtb", "initramfs.cpio", "dmem.elf"):
         if not (args.out / f).exists():
             sys.exit(f"{args.out / f} is missing: run build.sh first")
     if not args.qemu.exists():
@@ -279,7 +307,7 @@ def main():
         tmp = args.logs = Path(tempfile.mkdtemp(prefix="rtl8196e-qemu-"))
     r = Runner(args)
     tests = {**{f"n302r-lan-p{p}": (lambda p=p: r.n302r_lan(p)) for p in (1, 2, 3, 4)},
-             "n302r-wan": r.n302r_wan, "single": r.single}
+             "n302r-wan": r.n302r_wan, "single": r.single, "dmem": r.dmem}
     for name in args.tests or tests:
         if name not in tests:
             sys.exit(f"unknown test {name}; known: {', '.join(tests)}")

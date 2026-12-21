@@ -1,0 +1,238 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: emu <emu@localhost>
+Date: Sat, 19 Dec 2026 19:28:56 +0100
+Subject: [PATCH] target/mips/lexra, hw/mips/rtl8196e: model the D-MEM data
+ window
+
+D-MEM is 8 KiB of on-chip data RAM that the CP3 data window (DW base/top)
+lays over physical memory. CCTL bit 10 turns the window on and bit 11 off,
+each on a 0 -> 1 edge; off keeps the content, and D-MEM is addressed by
+the offset in the window. Until now the registers were stored and the
+window had no effect, so the SDRAM -> D-MEM copy of the kernel's imem.S
+wrote over the 8 KiB of SDRAM that follow .dram.
+
+The machine gives the CPU its own memory: the system memory with D-MEM
+laid over it where the window sits. Devices keep the system memory, so
+the switch's DMA still reaches the RAM behind the window, as on the chip.
+mtc3 now ends its TB, as mtc0 does: both can change the memory map.
+
+Chosen where the hardware is not known: a DW base written while the
+window is on moves it at once; the window is 8 KiB whatever DW top says
+(a mismatch is logged under -d guest_errors); instruction fetches in the
+window read D-MEM; KSEG1 accesses go through the window. I-MEM and the
+second windows stay unmodelled.
+---
+ hw/mips/rtl8196e.c                    | 30 ++++++++++-
+ target/mips/cpu.h                     |  3 ++
+ target/mips/tcg/system/lexra_helper.c | 74 +++++++++++++++++++++++++--
+ target/mips/tcg/translate.c           |  3 ++
+ 4 files changed, 105 insertions(+), 5 deletions(-)
+
+diff --git a/hw/mips/rtl8196e.c b/hw/mips/rtl8196e.c
+index 1ff417d..3025d74 100644
+--- a/hw/mips/rtl8196e.c
++++ b/hw/mips/rtl8196e.c
+@@ -32,6 +32,7 @@
+ #include "hw/core/boards.h"
+ #include "hw/core/irq.h"
+ #include "hw/core/sysbus.h"
++#include "hw/core/qdev-clock.h"
+ #include "hw/core/qdev-properties.h"
+ #include "hw/char/serial.h"
+ #include "hw/char/serial-mm.h"
+@@ -725,6 +726,7 @@ static void main_cpu_reset(void *opaque)
+     hwaddr dtb = rtl_direct.dtb;
+ 
+     cpu_reset(CPU(cpu));
++    lexra_dmem_sync(env);       /* the reset turned the data window off */
+     if (rtl_direct.on) {
+         env->active_tc.PC = rtl_direct.entry;
+         env->active_tc.gpr[4] = dtb ? -2 : 0;
+@@ -804,6 +806,10 @@ static void rtl_load_direct(MachineState *machine)
+ static void rtl8196e_init(MachineState *machine)
+ {
+     MemoryRegion *sys = get_system_memory();
++    MemoryRegion *cpu_mem = g_new(MemoryRegion, 1);
++    MemoryRegion *cpu_sys = g_new(MemoryRegion, 1);
++    MemoryRegion *dmem = g_new(MemoryRegion, 1);
++    DeviceState *cpudev;
+     Clock *cpuclk;
+     MIPSCPU *cpu;
+     CPUMIPSState *env;
+@@ -822,8 +828,30 @@ static void rtl8196e_init(MachineState *machine)
+ 
+     cpuclk = clock_new(OBJECT(machine), "cpu-refclk");
+     clock_set_hz(cpuclk, 400000000);
+-    cpu = mips_cpu_create_with_clock(machine->cpu_type, cpuclk, true);
++
++    /*
++     * The CPU's memory is the system memory with D-MEM laid over it where the
++     * data window sits (target/mips lexra_dmem_sync). Devices keep the system
++     * memory, so the switch's DMA reads the RAM behind the window.
++     */
++    memory_region_init(cpu_mem, NULL, "rtl8196e.cpu", UINT64_MAX);
++    memory_region_init_alias(cpu_sys, NULL, "rtl8196e.cpu-system", sys, 0,
++                             UINT64_MAX);
++    memory_region_add_subregion(cpu_mem, 0, cpu_sys);
++    memory_region_init_ram(dmem, NULL, "rtl8196e.dmem", 8 * KiB, &error_fatal);
++    memory_region_add_subregion_overlap(cpu_mem, 0, dmem, 1);
++    memory_region_set_enabled(dmem, false);
++
++    /* mips_cpu_create_with_clock(), with that memory */
++    cpudev = qdev_new(machine->cpu_type);
++    qdev_connect_clock_in(cpudev, "clk-in", cpuclk);
++    object_property_set_bool(OBJECT(cpudev), "big-endian", true, &error_abort);
++    object_property_set_link(OBJECT(cpudev), "memory", OBJECT(cpu_mem),
++                             &error_abort);
++    qdev_realize(cpudev, NULL, &error_abort);
++    cpu = MIPS_CPU(cpudev);
+     env = &cpu->env;
++    env->lexra_dmem = dmem;
+     cpu_mips_irq_init_cpu(cpu);
+     qemu_register_reset(main_cpu_reset, cpu);
+ 
+diff --git a/target/mips/cpu.h b/target/mips/cpu.h
+index 90543df..b720471 100644
+--- a/target/mips/cpu.h
++++ b/target/mips/cpu.h
+@@ -1225,6 +1225,7 @@ typedef struct CPUArchState {
+         uint32_t estatus, ecause, intvec;
+         uint32_t lopi;      /* IP8..IP15 input lines */
+         uint32_t cp3[8];
++        bool dmem_on;       /* data window routed to D-MEM */
+         uint32_t tlb_hi[64], tlb_lo[64];
+     } lexra;
+ 
+@@ -1236,6 +1237,7 @@ typedef struct CPUArchState {
+     CPUMIPSTLBContext *tlb;
+     qemu_irq irq[8];
+     qemu_irq lopi_irq[8]; /* Lexra IP8..IP15 */
++    MemoryRegion *lexra_dmem; /* Lexra D-MEM, in the CPU's memory only */
+     MemoryRegion *itc_tag; /* ITC Configuration Tags */
+ 
+     /* Loongson IOCSR memory */
+@@ -1422,6 +1424,7 @@ void cpu_mips_soft_irq(CPUMIPSState *env, int irq, int level);
+ void cpu_mips_irq_init_cpu(MIPSCPU *cpu);
+ void lexra_sync_status(CPUMIPSState *env);
+ void lexra_update_irq(CPUMIPSState *env);
++void lexra_dmem_sync(CPUMIPSState *env);
+ void cpu_mips_clock_init(MIPSCPU *cpu);
+ 
+ #endif /* !CONFIG_USER_ONLY */
+diff --git a/target/mips/tcg/system/lexra_helper.c b/target/mips/tcg/system/lexra_helper.c
+index 462ab97..9928e83 100644
+--- a/target/mips/tcg/system/lexra_helper.c
++++ b/target/mips/tcg/system/lexra_helper.c
+@@ -27,6 +27,12 @@
+ #define LX_LO_G         0x100
+ #define LX_LO_V         0x200
+ #define LX_LO_D         0x400
++#define LX_CCTL_DMEM_ON  0x400      /* CCTL bit 10, on a 0 -> 1 edge */
++#define LX_CCTL_DMEM_OFF 0x800      /* CCTL bit 11, on a 0 -> 1 edge */
++#define LX_CP3_DW_BASE  4
++#define LX_CP3_DW_TOP   5
++#define LX_DMEM_SIZE    0x2000
++#define LX_DW_BASE_MASK 0x1fffe000  /* physical, 8 KiB aligned */
+ 
+ void lexra_sync_status(CPUMIPSState *env)
+ {
+@@ -362,7 +368,22 @@ void helper_lexra_mtc0(CPUMIPSState *env, target_ulong arg, uint32_t reg,
+         env->CP0_EPC = (int32_t)v;
+         break;
+     case 20:
+-        /* CCTL: cache, IMEM/DMEM fill and on/off strobes; no cache model */
++        /*
++         * CCTL: cache, IMEM/DMEM fill and on/off strobes. Only the D-MEM
++         * strobes act; there is no cache and no I-MEM model.
++         */
++        if (!(sel & 1)) {
++            uint32_t rise = v & ~env->lexra.cctl[0];
++
++            if (rise & LX_CCTL_DMEM_OFF) {
++                env->lexra.dmem_on = false;
++            } else if (rise & LX_CCTL_DMEM_ON) {
++                env->lexra.dmem_on = true;
++            }
++            if (rise & (LX_CCTL_DMEM_ON | LX_CCTL_DMEM_OFF)) {
++                lexra_dmem_sync(env);
++            }
++        }
+         env->lexra.cctl[sel & 1] = v;
+         break;
+     case 1:
+@@ -411,9 +432,54 @@ target_ulong helper_lexra_mfc3(CPUMIPSState *env, uint32_t reg)
+     return (int32_t)env->lexra.cp3[reg & 7];
+ }
+ 
++/*
++ * D-MEM: 8 KiB of on-chip data RAM that the data window (CP3 DW base/top)
++ * lays over physical memory while it is on. CCTL bit 10 turns it on and bit
++ * 11 off, each on a 0 -> 1 edge; off keeps the content. D-MEM is addressed by
++ * the offset in the window, so the same content follows the window when DW
++ * base moves. The board maps it in the CPU's memory only (env->lexra_dmem):
++ * a device that does DMA still reaches the RAM behind the window.
++ *
++ * Not known from the hardware, and chosen here: a DW base written while the
++ * window is on moves it at once; the window is 8 KiB whatever DW top says;
++ * instruction fetches in the window read D-MEM as loads do; accesses through
++ * KSEG1 go through the window like those through KSEG0.
++ */
++void lexra_dmem_sync(CPUMIPSState *env)
++{
++    MemoryRegion *mr = env->lexra_dmem;
++    uint32_t base = env->lexra.cp3[LX_CP3_DW_BASE] & LX_DW_BASE_MASK;
++    uint32_t top = env->lexra.cp3[LX_CP3_DW_TOP] & 0x1fffffff;
++
++    if (!mr) {
++        return;
++    }
++    if (env->lexra.dmem_on && top != base + LX_DMEM_SIZE - 1) {
++        qemu_log_mask(LOG_GUEST_ERROR, "lexra: D-MEM on with DW base 0x%08x "
++                      "top 0x%08x: the window is modelled as 8 KiB at base\n",
++                      env->lexra.cp3[LX_CP3_DW_BASE],
++                      env->lexra.cp3[LX_CP3_DW_TOP]);
++    }
++
++    BQL_LOCK_GUARD();
++    memory_region_transaction_begin();
++    if (env->lexra.dmem_on) {
++        memory_region_set_address(mr, base);
++    }
++    memory_region_set_enabled(mr, env->lexra.dmem_on);
++    memory_region_transaction_commit();
++}
++
+ void helper_lexra_mtc3(CPUMIPSState *env, target_ulong arg, uint32_t reg)
+ {
+-    qemu_log_mask(LOG_UNIMP, "lexra: mtc3 $%d <- 0x%08x (IMEM/DMEM not "
+-                  "modelled)\n", reg, (uint32_t)arg);
+-    env->lexra.cp3[reg & 7] = arg;
++    reg &= 7;
++    env->lexra.cp3[reg] = arg;
++    if (reg == LX_CP3_DW_BASE || reg == LX_CP3_DW_TOP) {
++        if (env->lexra.dmem_on) {
++            lexra_dmem_sync(env);
++        }
++        return;
++    }
++    qemu_log_mask(LOG_UNIMP, "lexra: mtc3 $%d <- 0x%08x (I-MEM and the second "
++                  "windows are not modelled)\n", reg, (uint32_t)arg);
+ }
+diff --git a/target/mips/tcg/translate.c b/target/mips/tcg/translate.c
+index f215820..4bfe553 100644
+--- a/target/mips/tcg/translate.c
++++ b/target/mips/tcg/translate.c
+@@ -15086,7 +15086,10 @@ static bool decode_lexra(CPUMIPSState *env, DisasContext *ctx)
+         if (rs == 0x04) {
+             t0 = tcg_temp_new();
+             gen_load_gpr(t0, rt);
++            save_cpu_state(ctx, 1);
+             gen_helper_lexra_mtc3(tcg_env, t0, tcg_constant_i32(rd));
++            /* DW base can move D-MEM: the next instruction is a new TB */
++            ctx->base.is_jmp = DISAS_STOP;
+             return true;
+         }
+         goto ri;
+-- 
+2.43.0
+

@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: emu <emu@localhost>
+Date: Sat, 19 Dec 2026 19:56:20 +0100
+Subject: [PATCH] target/mips: describe the Lexra core registers (plugins can
+ read them)
+
+qemu_plugin_get_registers() lists the registers a CPU describes to gdb,
+and MIPS CPUs describe none, so a TCG plugin could not read a general
+register. Give the Lexra CPUs a core description: r0-r31, status, lo, hi,
+badvaddr, cause, pc, in the order mips_cpu_gdb_read_register() already
+uses. The other MIPS CPUs are unchanged.
+
+A plugin needs the registers to follow "cache op, off(base)" and
+"mtc0 rt, $20" (CCTL), which invalidate data-cache lines.
+---
+ configs/targets/mips-softmmu.mak   |  1 +
+ gdbstub/gdb-xml/mips-lexra-cpu.xml | 50 ++++++++++++++++++++++++++++++
+ target/mips/cpu.c                  | 13 ++++++++
+ 3 files changed, 64 insertions(+)
+ create mode 100644 gdbstub/gdb-xml/mips-lexra-cpu.xml
+
+diff --git a/configs/targets/mips-softmmu.mak b/configs/targets/mips-softmmu.mak
+index 95397af..d2a70c4 100644
+--- a/configs/targets/mips-softmmu.mak
++++ b/configs/targets/mips-softmmu.mak
+@@ -1,4 +1,5 @@
+ TARGET_ARCH=mips
+ TARGET_BIG_ENDIAN=y
++TARGET_XML_FILES= mips-lexra-cpu.xml
+ TARGET_LONG_BITS=32
+ TARGET_NOT_USING_LEGACY_LDST_PHYS_API=y
+diff --git a/gdbstub/gdb-xml/mips-lexra-cpu.xml b/gdbstub/gdb-xml/mips-lexra-cpu.xml
+new file mode 100644
+index 0000000..569fcd7
+--- /dev/null
++++ b/gdbstub/gdb-xml/mips-lexra-cpu.xml
+@@ -0,0 +1,50 @@
++<?xml version="1.0"?>
++<!--
++  Core registers of the Lexra RLX4181, in the order of
++  mips_cpu_gdb_read_register(): r0-r31, status, lo, hi, badvaddr, cause, pc.
++  There is no FPU.
++
++  SPDX-License-Identifier: GPL-2.0-or-later
++-->
++
++<!DOCTYPE feature SYSTEM "gdb-target.dtd">
++<feature name="org.gnu.gdb.mips.cpu">
++  <reg name="r0" bitsize="32" type="int"/>
++  <reg name="r1" bitsize="32" type="int"/>
++  <reg name="r2" bitsize="32" type="int"/>
++  <reg name="r3" bitsize="32" type="int"/>
++  <reg name="r4" bitsize="32" type="int"/>
++  <reg name="r5" bitsize="32" type="int"/>
++  <reg name="r6" bitsize="32" type="int"/>
++  <reg name="r7" bitsize="32" type="int"/>
++  <reg name="r8" bitsize="32" type="int"/>
++  <reg name="r9" bitsize="32" type="int"/>
++  <reg name="r10" bitsize="32" type="int"/>
++  <reg name="r11" bitsize="32" type="int"/>
++  <reg name="r12" bitsize="32" type="int"/>
++  <reg name="r13" bitsize="32" type="int"/>
++  <reg name="r14" bitsize="32" type="int"/>
++  <reg name="r15" bitsize="32" type="int"/>
++  <reg name="r16" bitsize="32" type="int"/>
++  <reg name="r17" bitsize="32" type="int"/>
++  <reg name="r18" bitsize="32" type="int"/>
++  <reg name="r19" bitsize="32" type="int"/>
++  <reg name="r20" bitsize="32" type="int"/>
++  <reg name="r21" bitsize="32" type="int"/>
++  <reg name="r22" bitsize="32" type="int"/>
++  <reg name="r23" bitsize="32" type="int"/>
++  <reg name="r24" bitsize="32" type="int"/>
++  <reg name="r25" bitsize="32" type="int"/>
++  <reg name="r26" bitsize="32" type="int"/>
++  <reg name="r27" bitsize="32" type="int"/>
++  <reg name="r28" bitsize="32" type="int"/>
++  <reg name="r29" bitsize="32" type="int"/>
++  <reg name="r30" bitsize="32" type="int"/>
++  <reg name="r31" bitsize="32" type="int"/>
++  <reg name="status" bitsize="32" type="int"/>
++  <reg name="lo" bitsize="32" type="int"/>
++  <reg name="hi" bitsize="32" type="int"/>
++  <reg name="badvaddr" bitsize="32" type="int"/>
++  <reg name="cause" bitsize="32" type="int"/>
++  <reg name="pc" bitsize="32" type="code_ptr"/>
++</feature>
+diff --git a/target/mips/cpu.c b/target/mips/cpu.c
+index 0a4dc11..33657a2 100644
+--- a/target/mips/cpu.c
++++ b/target/mips/cpu.c
+@@ -727,6 +727,19 @@ static void mips_cpu_cpudef_class_init(ObjectClass *oc, const void *data)
+ {
+     MIPSCPUClass *mcc = MIPS_CPU_CLASS(oc);
+     mcc->cpu_def = data;
++#ifndef CONFIG_USER_ONLY
++    if (mcc->cpu_def->insn_flags & INSN_LEXRA) {
++        /*
++         * A register description, so that TCG plugins can read the general
++         * registers (qemu_plugin_get_registers() lists described registers
++         * only). The numbering is the one gdb already used.
++         */
++        CPUClass *cc = CPU_CLASS(oc);
++
++        cc->gdb_core_xml_file = "mips-lexra-cpu.xml";
++        cc->gdb_num_core_regs = 0;
++    }
++#endif
+ }
+ 
+ static void mips_register_cpudef_type(const struct mips_def_t *def)
+-- 
+2.43.0
+

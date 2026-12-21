@@ -21,7 +21,7 @@ if [ ! -d "$SRC/.git" ]; then
 fi
 cd "$SRC"
 # A failed clone or git am can leave .git present on the next invocation.
-TREE=989d879eb910a2ca6ebb3237f9d54bb60b61b3cd
+TREE=96ed73011596d1a8219f978ddf873879d4700e46
 if [ "$(git rev-parse HEAD^{tree})" != "$TREE" ] || ! git diff --quiet HEAD --; then
   echo "ERROR: expected the clean patched QEMU tree $TREE. Set QEMU_SRC to a fresh directory." >&2
   exit 1
