@@ -1,0 +1,216 @@
+# Changelog — rtl8196e-linux
+
+All notable changes to the RTL8196E platform (Lexra toolchain recipe and Linux
+port) are documented here. Versions follow README.md, "Versioning": semantic, on
+the interface a consuming firmware relies on. Each entry names the kernel
+point releases it carries; driver versions are those of the driver's own
+`DESIGN.md`.
+
+---
+
+## [Unreleased]
+
+### Added
+
+- `kmalloc` is aligned to the 16-byte D-cache line of the RLX4181
+  (`arch/mips/include/asm/mach-realtek/rtl8196e/kmalloc.h`, both lines):
+  `ARCH_DMA_MINALIGN` goes from 128, the generic value for non-coherent
+  systems, to 16. `kmalloc-16`, `-32`, `-64`, `-96` and `-192` appear, and
+  `dma_get_cache_alignment()` returns 16. The one DMA master, the Ethernet
+  switch, takes its rings, descriptor pools and RX buffers from allocations
+  that do not depend on this value.
+  - On the Lidl gateway with its 6.18 configuration, it frees about 140 kB of
+    non-reclaimable slab at every point measured (idle, after traffic, after
+    a reboot). A paired campaign of 5 rounds found no change in Ethernet
+    throughput or UART bridge latency, and no integrity fault.
+  - **For firmwares with an I-MEM policy:** the SDRAM text below the window
+    moves by 44 to 64 bytes. The build still verifies a policy carried over
+    (`verify_policy.py`); a firmware that selected its policy on the old
+    placement may want to select it again.
+- QEMU D-MEM model (`tests/qemu/qemu/0007-lexra-dmem.patch`): the 8 KiB data
+  RAM window of the RLX4181, switched by `CCTL` and placed by `DW base`, seen
+  by the CPU only (the switch's DMA still reads the SDRAM behind it). The new
+  test `dmem` runs the copy sequence of `imem.S` bare-metal and checks it. Up
+  to now the model stored those registers without effect. Where the hardware
+  is not known, the choices made are listed in `tests/qemu/README.md`.
+- QEMU D-cache miss counter (`tests/qemu/dcache/`, with
+  `0008-lexra-core-registers.patch`, which lets plugins read the Lexra
+  registers): models the 8 KiB, 2-way D-cache, counts load and store misses by
+  data line, instruction and set, classifies them (first touch, invalidation,
+  capacity, conflict), and estimates what an 8 KiB D-MEM placement would
+  avoid. Under a TCP workload on the reference kernel, that is about 3 % of the
+  kernel's D-cache misses, since most of them fall in memory allocated at run
+  time. The platform still places nothing in D-MEM.
+- D-cache geometry probe (`arch/mips/realtek/dcache_probe.c`, both lines):
+  `CONFIG_RTL8196E_DCACHE_PROBE`, default `n`, the data counterpart of the
+  I-cache probe, read through `/proc/rtl8196e_dcache_probe`. On a Lidl
+  gateway it measured a 2-way D-cache of 4 KiB per way with 16-byte lines,
+  LRU or FIFO replacement, and about 192 ns per conflict miss. Diagnostic only:
+  each timed batch masks interrupts briefly.
+- Build image (`ci/image/`): the Lexra toolchain built from `toolchain/`, the
+  patched `qemu-system-mips` and the I-MEM cache tools, in one image published
+  as `ghcr.io/jnilo1/rtl8196e-linux-build:<tag>`. The tag
+  (`ci/image/image_tag.sh`) depends only on the files the image is built from,
+  so a firmware derives it from the revision it pins. An image is published
+  only after it has built the QEMU test kernels and passed
+  `tests/qemu/run_tests.py`, and a published tag is never rebuilt.
+- Kernel watch (`ci/watch/`, `.github/workflows/kernel-watch.yml`): an hourly
+  check of kernel.org against `kernel/lines.tsv`. On a new point release or an
+  end of life, it builds the reference configuration of each line behind and
+  lists the CVEs fixed since the pinned version that touch a compiled file, in
+  a single issue labelled `kernel-watch`. It changes no file.
+- This changelog.
+
+### Changed
+
+- Versioning (README.md): a new point release of a kernel line is a PATCH, not
+  a MINOR; what decides the level is the nature of a change, not the directory
+  it touches. Only the long-term line (6.18) is part of the versioned
+  interface: replacing the line that follows the latest stable series (7.3) is
+  a MINOR.
+- Ethernet documentation (`DESIGN.md` §3 and invariant 11, `SPECIFICATIONS.md`,
+  `AUDIT.md` F2, the comment on `struct rtl8196e_pkthdr_slot`): the hardware
+  D-cache line is 16 bytes, measured on the SoC; `L1_CACHE_BYTES` (32) is the
+  kernel's alignment constant. The pkthdr slot fix still holds at 16-byte
+  lines. No code change.
+
+## [1.3.0] - 2026-12-18
+
+Linux 6.18.68 and 7.3.9. The toolchain recipe is unchanged (fingerprint
+`31e6f406`).
+
+### Added
+
+- QEMU Ethernet regression suite (`tests/qemu/`, Leon Weber, #5): QEMU v11.1.4
+  with the `rtl8196e` machine (patches vendored in `tests/qemu/qemu/`) boots the
+  platform kernel directly, with a devicetree and a BusyBox initramfs, no flash
+  and no bootloader. The tests check the port choice, the PVIDs, the WAN/LAN
+  isolation and the single-interface case without hardware
+  (`tests/qemu/build.sh`, `tests/qemu/run_tests.py`).
+- Instruction cache study (`tests/qemu/icache/`): a TCG plugin that models the
+  RLX4181 I-cache, captures workload intervals as fixed fetch traces, and
+  replays them offline against a linked I-MEM policy. A firmware can compare
+  policies on the same execution stream; the result is a change in modelled
+  kernel I-cache misses, not a throughput.
+- A devicetree passed by the loader through the UHI convention (`a0 = -2`,
+  `a1` its KSEG0 address), as QEMU's direct boot does, takes precedence over
+  the built-in one. The Realtek bootloader passes none, so a board boots as
+  before.
+
+### Changed
+
+- The 6.18 line moves from 6.18.66 to 6.18.68. Its 53 patches apply unchanged,
+  with no offset and no fuzz.
+- `kernel/imem/README.md` explains the empty platform baseline and how to
+  compare policies under QEMU.
+
+## [1.2.0] - 2026-12-17
+
+Linux 6.18.66 and 7.3.9. The toolchain recipe is unchanged (fingerprint
+`31e6f406`).
+
+### Changed — the platform no longer fills I-MEM
+
+Up to v1.1.0, functions annotated `__iram` in the patches went into the on-chip
+I-MEM whenever `CONFIG_RTL8196E_IMEM` was set, unless a firmware policy
+replaced them. That default is gone: the `__iram` markers, the five patches
+that only carried them (`kernel/irq/{chip,handle,irqdesc}.c`,
+`net/core/{dev,gro}.c`; the 6.18 line goes from 58 to 53 patches) and the
+options `CONFIG_RTL8196E_IMEM_DEFAULT_PLACEMENT` and
+`CONFIG_RTL8196E_IMEM_POC_IRAM` are removed.
+
+**Without a policy, the I-MEM window now stays empty, and the build does not
+warn.** To keep it filled, give `kernel/build_kernel.sh` a policy
+(`IMEM_POLICY_DIR=<dir>`, which looks for `<dir>/<exact version>.tsv`, or
+`IMEM_POLICY=<file>`), or follow the "Build contract" of `kernel/imem/README.md`
+in your own build script.
+
+### Added
+
+- PCIe: the PCIe interrupt is routed to the IP2 cascade, irqchip driver 1.3
+  (Leon Weber, #1).
+- The MIPS DMA cache helpers (`dma_cache_wback_inv` and friends) are exported
+  to modules, for out-of-tree vendor drivers such as PCIe Wi-Fi (Leon Weber,
+  #2).
+- Ethernet driver 2.25: every member port of `interface@0` gets its PHY
+  initialised, gives carrier and is watched by the PHY-interface watchdog,
+  instead of the lowest one only (Leon Weber, #3).
+- Ethernet driver 2.26: `CONFIG_RTL8196E_ETH_MULTI_IFACE` (default `n`) creates
+  a second netdev from an `interface@1` devicetree node, on its own VLAN, FID
+  and NETIF entry, sharing the first interface's rings and NAPI context
+  (Leon Weber, #4). With the option off, the hot paths keep their instructions.
+- `kernel/imem/write_policy.py` writes a policy from a selection manifest;
+  `kernel/imem/README.md` documents the build contract and the policy format.
+
+### Changed
+
+- The 7.3 line moves from 7.3.7 to 7.3.9. The 6.18 line stays at 6.18.66.
+- The Ethernet driver matches `interface@0` by `reg = <0>` only; the fallback
+  on the node name is gone.
+- Documentation: the RLX4181 executes `lwl`/`lwr`/`swl`/`swr`; what it lacks is
+  `ll`/`sc` (`toolchain/TOOLCHAIN_UPDATE.md`, "Lexra constraints").
+
+## [1.1.0] - 2026-12-16
+
+Linux 6.18.66 and 7.3.7. The toolchain recipe is unchanged (fingerprint
+`31e6f406`).
+
+### Added
+
+- `toolchain/install_crosstool_ng.sh` installs the crosstool-NG release the
+  recipe pins (`crosstool-ng.version`, tarball checked against
+  `crosstool-ng.sha256`), without root, into `x-tools/crosstool-ng-<version>/`
+  or a prefix given as argument. `toolchain/build_toolchain.sh` looks there
+  first, then on `PATH`.
+- README.md, "Host requirements": the Debian/Ubuntu packages that crosstool-NG,
+  the toolchain build and the kernel build need. Nothing in this repository
+  installs host packages.
+
+### Fixed
+
+- `toolchain/build_toolchain.sh` no longer sends the user to `install_deps.sh`,
+  a script this repository does not have.
+- A failed toolchain build moves its partial prefix aside (`.failed-<date>`)
+  instead of leaving it in place without a fingerprint, where the next run
+  took it for a toolchain built before fingerprinting.
+- The crosstool-NG version check no longer prints "Broken pipe".
+
+## [1.0.1] - 2026-12-15
+
+Documentation only.
+
+- `docs/POST-MORTEM-6.18.md` is removed: `docs/PORTING.md` is the guide for
+  porting to a new kernel line, and the UART findings of the 6.18 port are in
+  the 8250 driver's `DESIGN.md`. The full account of the 5.10 → 6.18 port
+  remains in rtl8196e-gateway v4.8.2.
+
+## [1.0.0] - 2026-12-15
+
+First release: the Lexra toolchain recipe and the Linux port, moved out of
+rtl8196e-gateway (as of its v4.8.2) so that other RTL8196E firmwares can build
+on it. Linux 6.18.66 and 7.3.7.
+
+- **Kernel port**: architecture patches for the Lexra RLX4181, from-scratch
+  drivers (Ethernet, UART, UART↔TCP bridge, SPI, GPIO, LEDs, timer, irqchip,
+  watchdog) with their design and audit documents, and the board devicetrees
+  (Lidl Silvercrest gateway, Sengled Smart Hub G4).
+- **Two kernel lines** (`kernel/lines.tsv`). Every patch applies to its
+  pristine tree with no offset and no fuzz (`kernel/lint_patches.sh`).
+- **Build interface** for firmwares: `kernel/build_kernel.sh` takes the
+  firmware's kernel configuration, I-MEM policy and layouts, image tool and
+  version stamp from the environment (`--help`). `kernel/configs/rtl8196e.config`
+  is the minimum Kconfig fragment for this SoC.
+- **Toolchain recipe** (`toolchain/`): binutils 2.45.1, GCC 15.2.0 and musl
+  1.2.6 with Alpine's patches and the Lexra patches, built by crosstool-NG
+  1.29.0 from source archives checked against Alpine's SHA-512. The installed
+  toolchain records the fingerprint of its recipe, and the kernel build refuses
+  one built from another recipe.
+- **I-MEM tools** (`kernel/imem/`) and the porting guide (`docs/PORTING.md`).
+- License GPL-2.0-only; files with an SPDX header keep theirs.
+
+[Unreleased]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.3.0...dev
+[1.3.0]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.2.0...v1.3.0
+[1.2.0]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.0.1...v1.1.0
+[1.0.1]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/jnilo1/rtl8196e-linux/releases/tag/v1.0.0

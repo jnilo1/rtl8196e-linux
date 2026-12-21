@@ -14,6 +14,7 @@ Everything in this repository is written in **English**: code, comments, documen
 - No `Co-Authored-By` trailer.
 - Commit only when asked.
 - Versions are tagged by the maintainer, following README.md "Versioning" (semantic, on the consumer interface).
+- `CHANGELOG.md`: a change a consumer can notice (kernel point release, driver, interface, toolchain, CI artefact, documentation they rely on) adds its entry under `## [Unreleased]` in the same commit. A release renames that heading to `## [X.Y.Z] - <date>`, names the kernel point releases it carries, and updates the compare links at the bottom; its GitHub release notes are taken from that section.
 
 ## Scope
 

@@ -21,6 +21,7 @@ kernel/
   imem/                    I-MEM placement tools (policies belong to each firmware)
   scripts/                 maintenance tools (extract_patches.sh)
 docs/                      PORTING.md: what carries over to a new kernel line, how to debug a port
+CHANGELOG.md               what each release changes, and what is not released yet
 tests/qemu/                QEMU Ethernet regression tests and optional I-cache replay
 ci/image/                  build image: toolchain, patched QEMU, cache tools (ghcr)
 ci/watch/                  kernel watch: new kernel.org releases, CVEs on compiled files
