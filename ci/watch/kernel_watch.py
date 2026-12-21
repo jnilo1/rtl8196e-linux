@@ -137,7 +137,8 @@ def report(args):
     if state["behind"] and not next(Path(args.vulns, "cve/published").glob("*/*.json"), None):
         sys.exit(f"kernel_watch.py: no CVE record under {args.vulns}/cve/published")
     md = [f"Kernel watch, {state['date']}: the point releases of `kernel/lines.tsv` against "
-          "kernel.org. It informs only.", "",
+          "kernel.org. A new release of the long-term line (first row) starts the kernel bump "
+          "workflow.", "",
           "| Line | Pinned | kernel.org | Missing since |", "|---|---|---|---|"]
     sections = []
     for l in state["lines"]:
@@ -164,8 +165,10 @@ def report(args):
         unknown = sum(1 for c in cves if not c["files"])
         net = sum(1 for c in ours if c["network"])
         l["cves"], l["network"] = len(ours), net
+        first = f"{line}.{point(pinned) + 1}"
+        span = latest if first == latest else f"{first}…{latest}"
         sections += [f"### {line}: {pinned} → {latest}", "",
-                     f"{len(cves)} CVEs fixed in {line}.{point(pinned) + 1}…{latest}; "
+                     f"{len(cves)} CVEs fixed in {span}; "
                      f"{len(ours)} touch a file the reference build of {pinned} compiles "
                      f"({net} in the network stack)"
                      + (f"; {unknown} name no file" if unknown else "") + ".", ""]
