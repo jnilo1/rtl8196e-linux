@@ -9,7 +9,7 @@
 | **Audited code** | driver 2.24 |
 | **Last audit pass** | 2026-07-30 — A4, LED functional validation/fix |
 | **Last fully audited baseline** | v2.23 |
-| **Post-baseline changes** | v2.24: board-aware true LAN LED off (ETHDRV-016); v2.25: every member port brought up (PHY init, carrier, PHY-interface watchdog), reviewed at merge (R1); v2.26: optional second interface (`CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off), reviewed at merge (R2); with the option off, no datapath change |
+| **Post-baseline changes** | v2.24: board-aware true LAN LED off (ETHDRV-016); v2.25: every member port brought up (PHY init, carrier, PHY-interface watchdog), reviewed at merge (R1); v2.26: optional second interface (`CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off), reviewed at merge (R2); with the option off, no datapath change; v2.27: opt-in TCP RX checksum (`CONFIG_RTL8196E_ETH_RX_CSUM_TCP`, default off, §1.3); with it off, no code change |
 | **Validation state** | A2 hardening bench/field evidence plus A3 static revalidation; A4 true-off mechanism visually validated on Lidl and compiled for both boards and both kernel lines; Sengled G4 not yet visually checked |
 | **Maintained kernels** | Linux 6.18 and 7.3, identical driver source |
 | **Current finding registry** | §4 |
@@ -124,6 +124,37 @@ is ~4.4 % under parallel load and ~2 % single-stream (rtl8196e-gateway's PERFORM
 History (tag v4.4.0), driver v2.23). CSCR has no "reject bad L3/L4 toward
 CPU" bit (SDK V3.4.7.3, `rtl8196e_regs.h`) — hence a software policy, not
 a hardware gate. This section is the reference for ETHDRV-003.
+
+**TCP characterised, opt-in since v2.27 (measured 2026-12-22 on one Lidl
+board, driver v2.26, Linux 6.18.68).** `tests/csum` and `CONFIG_RTL8196E_ETH_CSUM_OBSERVE`
+compared both bits with software checksums taken before GRO. Of 212,454
+unfragmented IPv4 TCP frames with a wrong IP or TCP checksum, none had both
+bits set; all 547,646 valid ones did, at line rate too, so the A0 reading that
+the TCP bit clears under load does not hold. The cases include a zero checksum
+field, damaged payload and pseudo-header, trailing bytes and IP options. With
+the bits trusted for TCP (a study switch, replaced by the option), a socket
+accepted none of 2,961 corrupted segments. The bits mean nothing on IPv6
+(set on a wrong checksum) and on single fragments: never trust them there.
+
+Paired runs (4 to 6 rounds), trust minus release: TCP RX +0.4 Mbit/s with one
+stream and +0.3 with eight, at the wire limit; TX not significant; at a fixed
+60 Mbit/s, CPU use 58 to 49 % with one stream and 67 to 63 % with eight; EZSP
+latency through the UART bridge unchanged when idle, mean 6 % lower under
+saturated TCP RX. Eight-stream RX at the wire limit retransmits about twice as
+much. TCP stays `CHECKSUM_NONE` by default: the gain does not reach idle EZSP
+traffic, and the software check also covers the path from the switch to memory,
+which the bits cannot. `CONFIG_RTL8196E_ETH_RX_CSUM_TCP` enables it for devices
+that receive a lot of TCP themselves. Forwarding was not measured; with GRO on,
+a segment damaged in memory would leave with a recomputed, valid checksum.
+`CONFIG_RTL8196E_ETH_CSUM_OBSERVE` remains a study aid, off by default.
+
+Both policies ran on one image, with the consuming firmware's I-MEM selection
+unchanged by the study code (`rtl8196e_ring_rx_poll` is not in it). The text
+outside the window may have shifted; this was not measured, so the size of the
+small throughput differences could vary with placement. That selection was made
+with software TCP validation: enabling the option calls for a new one, then a
+release bench. One release bench with the present selection gave TCP RX 94.0 and
+TX 87.2 Mbit/s, against 93.8 and 86.8 to 87.2 in five sessions without it.
 
 ### 1.4 Verdict
 

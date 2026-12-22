@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Document date** | 2026-07-30 |
-| **Driver version** | 2.26 (`RTL8196E_DRV_VERSION` in `rtl8196e_main.c`). v2.24 fixes true LAN LED off by routing the board-declared active-low pad to an inactive GPIO output; v2.25 initialises the PHY of every member port and takes the carrier from any of them; v2.26 adds an optional second interface (`interface@1`, `CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off); the v2.23 datapath and recovery baseline is unchanged |
+| **Driver version** | 2.27 (`RTL8196E_DRV_VERSION` in `rtl8196e_main.c`). v2.24 fixes true LAN LED off by routing the board-declared active-low pad to an inactive GPIO output; v2.25 initialises the PHY of every member port and takes the carrier from any of them; v2.26 adds an optional second interface (`interface@1`, `CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off); v2.27 adds the opt-in TCP RX checksum (`CONFIG_RTL8196E_ETH_RX_CSUM_TCP`, default off); the v2.23 datapath and recovery baseline is unchanged |
 
 Goals/non-goals contract and externally observable behaviour of the
 driver. The architecture rationale lives in `DESIGN.md`, findings and
@@ -160,8 +160,10 @@ The four `.c` files build into `rtl8196e_eth.o` (`Makefile` in this directory).
 - RX checksum is safe by default (`rtl8196e_rx_set_csum`): only an
   unfragmented IPv4 UDP datagram with both `CSUM_IP_OK` and
   `CSUM_TCPUDP_OK` is marked `CHECKSUM_UNNECESSARY`. TCP, IPv6, VLAN,
-  fragmented and malformed traffic stays `CHECKSUM_NONE` until its hardware
-  flags are characterized with deliberately corrupted frames.
+  fragmented and malformed traffic stays `CHECKSUM_NONE`.
+  `CONFIG_RTL8196E_ETH_RX_CSUM_TCP=y` (default `n`) applies the UDP rule to
+  unfragmented IPv4 TCP as well, for devices that terminate a lot of TCP.
+  Validate a board with `tests/csum` before enabling it.
   `NETIF_F_RXCSUM` remains in `hw_features`, so ethtool can force
   `CHECKSUM_NONE` globally. This policy intentionally accepts the historical
   software-TCP checksum cost in exchange for checksum integrity.
@@ -259,7 +261,7 @@ The four `.c` files build into `rtl8196e_eth.o` (`Makefile` in this directory).
 | `RTL8196E_TX_RECLAIM_MS`  |     4 | `rtl8196e_main.c` (software TX-reclaim timer period) |
 | `RTL8196E_RESET_RETRY_MAX` |     3 | `rtl8196e_main.c` (bounded reset reprogram retries) |
 | `RTL8196E_RESET_RETRY_BASE_MS` | 1000 | `rtl8196e_main.c` (1/2/4 second retry backoff) |
-| `RTL8196E_DRV_VERSION`    | "2.26" | `rtl8196e_main.c` |
+| `RTL8196E_DRV_VERSION`    | "2.27" | `rtl8196e_main.c` |
 
 ## 11. Init sequence
 

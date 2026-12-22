@@ -120,13 +120,20 @@ static __always_inline struct rtl_pktHdr *rtl8196e_ph(struct rtl8196e_ring *ring
 	return &ring->pkthdr_pool[idx].ph;
 }
 
+/* Protocols whose checksum bits are accepted, see rtl8196e_rx_set_csum(). */
+static __always_inline bool rtl8196e_rx_csum_proto(u8 protocol)
+{
+	return protocol == IPPROTO_UDP ||
+	       (IS_ENABLED(CONFIG_RTL8196E_ETH_RX_CSUM_TCP) && protocol == IPPROTO_TCP);
+}
+
 /*
- * RX checksum policy. Only unfragmented IPv4 UDP has been characterized on
- * this switch: CSUM_IP_OK and CSUM_TCPUDP_OK together mean that both checksums
- * were verified. Everything else stays CHECKSUM_NONE until its descriptor-bit
- * semantics have been measured with deliberately corrupted traffic. This
- * deliberately trades TCP throughput for the kernel's checksum-integrity
- * contract instead of trusting an unverified hardware indication.
+ * RX checksum policy. On unfragmented IPv4 UDP and TCP, CSUM_IP_OK and
+ * CSUM_TCPUDP_OK together mean that both checksums were verified (AUDIT.md
+ * 1.3). UDP is accepted; TCP only with CONFIG_RTL8196E_ETH_RX_CSUM_TCP, since
+ * the software check also covers the way from the switch to memory. All other
+ * traffic stays CHECKSUM_NONE: on IPv6 and on fragments the bits are set
+ * without any verification.
  *
  * @skb->data points at the IP header here because eth_type_trans() pulled the
  * Ethernet header. VLAN-encapsulated traffic therefore takes the safe default.
@@ -145,7 +152,7 @@ static __always_inline void rtl8196e_rx_set_csum(struct net_device *dev,
 	iph = (const struct iphdr *)skb->data;
 	if (iph->version != 4 || iph->ihl < 5 ||
 	    skb->len < (unsigned int)iph->ihl * 4 ||
-	    iph->protocol != IPPROTO_UDP || ip_is_fragment(iph))
+	    !rtl8196e_rx_csum_proto(iph->protocol) || ip_is_fragment(iph))
 		return;
 
 	if ((ph_flags & (CSUM_IP_OK | CSUM_TCPUDP_OK)) ==
@@ -738,7 +745,7 @@ int rtl8196e_ring_rx_poll(struct rtl8196e_ring *ring, int budget,
 		dev->stats.rx_packets++;
 		dev->stats.rx_bytes += len;
 		skb->protocol = eth_type_trans(skb, dev);
-		/* Trust hardware checksums only for characterized IPv4 UDP. */
+		/* Trust hardware checksums only for characterized IPv4 traffic. */
 		rtl8196e_rx_set_csum(dev, skb, ph->ph_flags);
 		rtl8196e_csum_obs_rx(skb, ph, ring->rx_idx, mbuf_index);
 		if (unlikely(ring->rx_debug_once == 0)) {

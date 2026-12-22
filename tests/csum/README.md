@@ -31,3 +31,7 @@ ssh root@192.168.1.88 './csum_sink 7777' &
 `corpus` sends one frame per case: IP and TCP checksums varied independently over segment types, lengths and options, special values of the field, damaged payload, header and pseudo-header, trailing bytes, malformed headers, and UDP, fragments, VLAN, SNAP and IPv6 as controls. `flood` sends the same cases with varying payloads in random order at a chosen rate. `session` keeps one TCP connection open and sends a corrupted segment at the expected sequence number before each valid one. The sink checks every byte.
 
 `check` prints, for each class of frame and each software result, how often the switch reported each combination of the two bits. Its exit code is 1 when a plain TCP or UDP frame with a wrong checksum had both bits set, and 2 when the software result differs from what the manifest says was sent.
+
+## Enabling the TCP option on a board
+
+`CONFIG_RTL8196E_ETH_RX_CSUM_TCP` accepts the bits for unfragmented IPv4 TCP. Before enabling it on a board that was not characterised, run `corpus`, `flood` and `session` there with the observation kernel, then `session` again on a kernel with the option.

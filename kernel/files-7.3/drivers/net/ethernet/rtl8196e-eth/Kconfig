@@ -27,6 +27,24 @@ config RTL8196E_ETH_MULTI_IFACE
 	  It adds work to the RX and TX paths of every packet, so leave it off
 	  unless the board needs it. With it off, interface@1 is ignored.
 
+config RTL8196E_ETH_RX_CSUM_TCP
+	bool "Accept the switch's TCP checksum verification"
+	depends on RTL8196E_ETH
+	default n
+	help
+	  The driver accepts the switch's checksum verification for IPv4 UDP
+	  and leaves TCP to the network stack. With this option it accepts it
+	  for unfragmented IPv4 TCP too, which saves CPU time on a device
+	  that receives a lot of TCP itself.
+
+	  The price is a check less: the switch verifies a frame as it comes
+	  in, so damage done later, on the way to memory, is no longer
+	  caught. "ethtool -K eth0 rx off" restores the software check at
+	  run time.
+
+	  It was characterised on one Lidl board. Run tests/csum on another
+	  board before enabling it there. If unsure, say N.
+
 config RTL8196E_ETH_CSUM_OBSERVE
 	bool "Compare the RX checksum bits with software (study only)"
 	depends on RTL8196E_ETH=y && PROC_FS

@@ -17,6 +17,14 @@ point releases it carries; driver versions are those of the driver's own
   checksum bits with a software checksum of every received frame, through
   `/proc/rtl8196e_csum_obs`. `tests/csum` generates the valid and corrupted
   frames and checks the result, to characterise a board.
+- Ethernet driver 2.27: `CONFIG_RTL8196E_ETH_RX_CSUM_TCP`, default `n`, accepts
+  the switch's checksum verification for unfragmented IPv4 TCP, as the driver
+  already does for UDP. It is meant for devices that receive a lot of TCP
+  themselves: on the Lidl gateway, CPU use at 60 Mbit/s went from 58 to 49 %
+  with one stream. The software check it replaces also covers the path from the
+  switch to memory. Characterise another board with `tests/csum` first. A
+  firmware that enables it may want to select its I-MEM policy again. With the
+  option off, the generated code does not change.
 
 ## [1.4.1] - 2026-12-21
 

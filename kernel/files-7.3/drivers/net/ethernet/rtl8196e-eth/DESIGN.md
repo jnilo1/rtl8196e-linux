@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Document date** | 2026-08-02 |
-| **Driver version** | 2.26 (`RTL8196E_DRV_VERSION` in `rtl8196e_main.c`); 2.24 adds true board-aware LAN LED off, 2.25 brings up every member port (PHY init, carrier, PHY-interface watchdog), 2.26 adds an optional second interface (`interface@1`, `CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off; see `SPECIFICATIONS.md`), all without changing the v2.23 datapath/recovery baseline |
+| **Driver version** | 2.27 (`RTL8196E_DRV_VERSION` in `rtl8196e_main.c`); 2.24 adds true board-aware LAN LED off, 2.25 brings up every member port (PHY init, carrier, PHY-interface watchdog), 2.26 adds an optional second interface (`interface@1`, `CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off; see `SPECIFICATIONS.md`), 2.27 adds the opt-in `CONFIG_RTL8196E_ETH_RX_CSUM_TCP` (default off), all without changing the v2.23 datapath/recovery baseline |
 
 Architecture reference for the from-scratch Ethernet driver. Findings
 and audit history live in `AUDIT.md`; the goals/non-goals contract is
@@ -178,8 +178,9 @@ iterations in the same way.
 
 Checksum offload is opt-in per frame: only characterized, unfragmented IPv4
 UDP with both descriptor checksum bits set receives
-`CHECKSUM_UNNECESSARY`. Every other protocol and encapsulation uses
-`CHECKSUM_NONE`; the stack therefore validates uncharacterized traffic.
+`CHECKSUM_UNNECESSARY`, and TCP under the same conditions when
+`CONFIG_RTL8196E_ETH_RX_CSUM_TCP` is set (default `n`). Every other protocol
+and encapsulation uses `CHECKSUM_NONE`; the stack therefore validates it.
 
 ### Reading `rx_dropped`: the driver is not its only writer
 
@@ -453,7 +454,9 @@ down/up recovers).
 13. **RX checksum defaults to `CHECKSUM_NONE`** — `CHECKSUM_UNNECESSARY` is
     granted only to unfragmented IPv4 UDP with both `CSUM_IP_OK` and
     `CSUM_TCPUDP_OK` set; every other protocol/encapsulation is validated by
-    the stack. The trade (a measured ~2–4 % RX under load) is deliberate — do
+    the stack. `CONFIG_RTL8196E_ETH_RX_CSUM_TCP` (default `n`) extends it to
+    unfragmented IPv4 TCP; never to IPv6 or fragments, where the bits are set
+    without verification. The trade (a measured ~2–4 % RX under load) is deliberate — do
     not widen it back to a blanket assignment (AUDIT §1.3). `NETIF_F_RXCSUM`
     keeps it togglable via `ethtool -K`.
 14. **The recovery hold-down latch never re-opens the interface.** On a failed
