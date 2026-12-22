@@ -52,6 +52,7 @@ def flash(iperf3):
     sq = sim.OUT / 'board.sqfs'
     sq.unlink(missing_ok=True)
     subprocess.run(['mksquashfs', root, sq, '-noappend', '-all-root', '-comp', 'xz', '-b', '256k',
+                    '-mkfs-time', '0', '-all-time', '0',        # the same image every time
                     '-p', '/dev/console c 600 0 0 5 1', '-p', '/dev/null c 666 0 0 1 3',
                     '-quiet', '-no-progress'], check=True, stdout=subprocess.DEVNULL)
     img = bytearray(b'\xff' * (16 << 20))

@@ -58,27 +58,31 @@ its I-MEM policy, `board-lidl-6.18.68.json`):
 
 | Case | Model | Board | Error |
 |---|---:|---:|---:|
-| TCP TX, 1 stream | 72.3 Mbit/s | 85.8 | -16 % |
-| TCP TX, 8 streams | 71.5 Mbit/s | 75.5 | -5 % |
-| UDP RX, 100 Mbit/s offered | 49.3 Mbit/s | 47.9 | +3 % |
-| UDP TX | 38.1 Mbit/s | 35.4 | +8 % |
-| CPU at 60 Mbit/s TCP RX, 1 stream | 55.9 % | 58.1 % | -4 % |
-| the same, TCP checksum bits trusted | 48.4 % | 49.2 % | -2 % |
-| CPU at 60 Mbit/s TCP RX, 8 streams | 67.2 % | 67.1 % | 0 % |
-| the same, TCP checksum bits trusted | 64.7 % | 63.3 % | +2 % |
+| TCP TX, 1 stream | 72.8 Mbit/s | 85.8 | -15 % |
+| TCP TX, 8 streams | 72.1 Mbit/s | 75.5 | -5 % |
+| UDP RX, 100 Mbit/s offered | 49.2 Mbit/s | 47.9 | +3 % |
+| UDP TX | 39.3 Mbit/s | 35.4 | +11 % |
+| CPU at 60 Mbit/s TCP RX, 1 stream | 54.7 % | 58.1 % | -6 % |
+| the same, TCP checksum bits trusted | 48.6 % | 49.2 % | -1 % |
+| CPU at 60 Mbit/s TCP RX, 8 streams | 67.7 % | 67.1 % | +1 % |
+| the same, TCP checksum bits trusted | 65.1 % | 63.3 % | +3 % |
 
 Not fitted:
 
 | Case | Model | Board |
 |---|---:|---:|
-| TCP RX, 1 stream (wire limit) | 93.9 Mbit/s | 93.4 |
-| TCP RX, 8 streams | 88.4 Mbit/s | 93.4 |
+| TCP RX, 1 stream (wire limit) | 93.8 Mbit/s | 93.4 |
+| TCP RX, 8 streams | 90.5 Mbit/s | 93.4 |
 | 7.3.9: TCP TX / UDP RX / UDP TX / TCP RX | 72.8 / 51.0 / 40.3 / 93.2 | 88.7 / 47.9 / 35.7 / 93.6 |
 | TCP TX gained by the I-MEM policy | +16 % | about +16 % (gateway v4.0.0 to v4.2.0, which changed more than that) |
 
 The burst of eight segments per flow in `wire.py` was chosen with the same
 eight-stream figures, so those are not an independent check. With eight
 streams the model also sends about twice the ACKs the board does.
+
+The same images give the same figures, but another guest image moves them by up
+to 5 %: its files land on other pages, hence on other cache sets. Do not read
+anything into a difference of that size between two builds.
 
 ## Results, 2026-12-22
 
