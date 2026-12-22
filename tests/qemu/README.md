@@ -15,6 +15,8 @@ tests/qemu/run_tests.py n302r-wan --logs /tmp/logs   # one test, keeping its con
 
 The [D-cache kit](dcache/README.md) counts data-cache misses by kernel symbol, to weigh a D-MEM placement. It is exploratory and stands apart from the tests below.
 
+The [routed-throughput bench](nat/README.md) estimates how fast a kernel routes, on the clock of a cost model. It uses a QEMU patch of its own and stands apart too.
+
 Both test kernels start with zero bytes in I-MEM, even when the calling
 shell exports a firmware policy. The names `on` and `off` refer only to
 the second Ethernet interface. Build a separate candidate tree and use the

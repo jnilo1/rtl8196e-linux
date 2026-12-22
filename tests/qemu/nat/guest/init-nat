@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# A router: eth0 in br-lan, eth1 masqueraded. gro= and off= come from the command line.
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs devtmpfs /dev
+ip link set lo up
+ip link add br-lan type bridge; ip link set eth0 master br-lan
+ip link set eth0 up; ip link set br-lan up; ip link set eth1 up
+ip addr add 192.168.1.1/24 dev br-lan; ip addr add 10.0.2.15/24 dev eth1; ip route add default via 10.0.2.2
+echo 1 >/proc/sys/net/ipv4/ip_forward; echo 0 >/proc/sys/net/netfilter/nf_conntrack_checksum
+case $gro in off) f="rx-gro 0";; on) f="rx-gro 1";; frag) f="rx-gro 1 rx-gro-list 1";; esac
+for i in eth0 eth1; do feat $i $f; done
+nft -f /fw$off.nft && echo NFTOK; nft list ruleset | grep -c .
+ping 198.51.100.1 >/dev/null
+echo "rtl8196e-qemu: ready"
+ping 192.168.1.2 >/dev/null
+sleep 3; cat /proc/net/nf_conntrack; dmesg | grep -iE "warn|bug|oops"
+while :; do sleep 9999; done

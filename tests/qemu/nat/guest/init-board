@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The gateway as the bench finds it: iperf3 -s. trust= and soak= come from the command line.
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t tmpfs tmpfs /tmp
+ip link set lo up; ifconfig eth0 192.168.1.88 netmask 255.255.255.0 up
+[ -z "$trust" ] || echo $trust >/sys/module/rtl8196e_eth/parameters/rtl8196e_rx_trust_tcp
+echo "trust: $(cat /sys/module/rtl8196e_eth/parameters/rtl8196e_rx_trust_tcp)"
+if [ "$soak" = only ]; then ping 192.168.1.1; echo "SOAK $(soak 2)"; while :; do sleep 9999; done; fi
+iperf3 -s >/tmp/log 2>&1 &
+sleep 2
+ping 192.168.1.1 >/dev/null
+echo "rtl8196e-qemu: ready"
+if [ -n "$soak" ]; then sleep 1; echo "SOAK $(soak $soak)"; fi
+while :; do sleep 9999; done

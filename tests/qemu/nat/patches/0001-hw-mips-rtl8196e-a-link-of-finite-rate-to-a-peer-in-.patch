@@ -1,0 +1,419 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 22 Dec 2026 18:20:29 +0100
+Subject: [PATCH] hw/mips/rtl8196e: a link of finite rate to a peer in virtual
+ time
+
+For throughput work the guest clock must follow what the code costs, and the
+other end of the cable must follow the guest clock.
+
+- rtl8196e-nic gets wire=SOCK, wire-ports=MASK, wire-mbps=100 and wire-buf=8
+  (frames an egress port holds). Frames take their time on each port, the TX
+  ring empties at that pace, and a peer process on the socket is called with
+  each frame and its arrival time; QEMU waits for its answer. Without wire=
+  nothing changes.
+- Under -icount, qemu_plugin_update_ns() takes the total of the stalls a
+  plugin models and adds it to the clock, which keeps following instructions
+  and skipping idle time.
+---
+ accel/tcg/icount-common.c |  16 +++
+ accel/tcg/tcg-accel-ops.c |   1 +
+ hw/mips/rtl8196e_nic.c    | 233 ++++++++++++++++++++++++++++++++++++--
+ include/exec/icount.h     |   3 +
+ plugins/api-system.c      |  14 +++
+ 5 files changed, 259 insertions(+), 8 deletions(-)
+
+diff --git a/accel/tcg/icount-common.c b/accel/tcg/icount-common.c
+index b1b6c00..57c7d30 100644
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -153,6 +153,22 @@ int64_t icount_get(void)
+     return icount;
+ }
+ 
++/* Time that passes without an instruction: the stalls a plugin models. */
++void icount_set_virtual_clock(int64_t new_time)
++{
++    int64_t delta;
++
++    seqlock_write_lock(&timers_state.vm_clock_seqlock,
++                       &timers_state.vm_clock_lock);
++    delta = new_time - icount_get_locked();
++    if (delta > 0) {
++        qatomic_set(&timers_state.qemu_icount_bias,
++                    timers_state.qemu_icount_bias + delta);
++    }
++    seqlock_write_unlock(&timers_state.vm_clock_seqlock,
++                         &timers_state.vm_clock_lock);
++}
++
+ int64_t icount_to_ns(int64_t icount)
+ {
+     return icount << qatomic_read(&timers_state.icount_time_shift);
+diff --git a/accel/tcg/tcg-accel-ops.c b/accel/tcg/tcg-accel-ops.c
+index 560fe25..e0c7c88 100644
+--- a/accel/tcg/tcg-accel-ops.c
++++ b/accel/tcg/tcg-accel-ops.c
+@@ -211,6 +211,7 @@ static void tcg_accel_ops_init(AccelClass *ac)
+         if (icount_enabled()) {
+             ops->handle_interrupt = icount_handle_interrupt;
+             ops->get_virtual_clock = icount_get;
++            ops->set_virtual_clock = icount_set_virtual_clock;
+             ops->get_elapsed_ticks = icount_get;
+         } else {
+             ops->handle_interrupt = tcg_handle_interrupt;
+diff --git a/hw/mips/rtl8196e_nic.c b/hw/mips/rtl8196e_nic.c
+index 157cf2c..f866f31 100644
+--- a/hw/mips/rtl8196e_nic.c
++++ b/hw/mips/rtl8196e_nic.c
+@@ -20,6 +20,9 @@
+  * SPDX-License-Identifier: GPL-2.0-or-later
+  */
+ #include "qemu/osdep.h"
++#include "qemu/timer.h"
++#include "qemu/sockets.h"
++#include "qemu/cutils.h"
+ #include "qemu/log.h"
+ #include "qemu/error-report.h"
+ #include "qapi/error.h"
+@@ -67,8 +70,37 @@ struct RtlNic {
+     uint16_t phy[5][32];
+     uint32_t rx_idx, mb_idx, tx_idx;
+     uint32_t port;
++
++    /* wire=: a peer that lives in virtual time, behind ports of finite rate */
++    char *wire;
++    uint32_t wire_ports, wire_mbps, wire_buf;
++    int wire_fd;
++    QEMUTimer *wire_timer;
++    GQueue wire_q;                      /* WireEvent, by time */
++    int64_t wire_wake;                  /* when the peer wants to run, or -1 */
++    int64_t tx_free[5], rx_free[5];     /* end of the last frame of each port */
+ };
+ 
++typedef struct WireEvent {
++    int64_t t;
++    bool to_peer;
++    uint8_t port;
++    uint16_t len;
++    uint8_t data[1600];
++} WireEvent;
++
++/* Message on the wire socket, both ways, host byte order; len bytes follow. */
++typedef struct WireMsg {
++    uint8_t type;                       /* F frame, T time, E end of reply */
++    uint8_t port;
++    uint16_t len;
++    uint32_t pad;
++    int64_t t;
++} WireMsg;
++
++static void wire_tx(RtlNic *s, uint32_t portlist, const uint8_t *buf, int len);
++static bool wire_full(RtlNic *s, uint32_t portlist);
++
+ static void nic_flush_all(RtlNic *s)
+ {
+     int p;
+@@ -83,6 +115,9 @@ static void nic_flush_all(RtlNic *s)
+ 
+ static bool port_cabled(RtlNic *s, uint32_t p)
+ {
++    if (s->wire) {
++        return p < 5 && (s->wire_ports & (1u << p));
++    }
+     return p == s->port || (p < 5 && s->cable[p]);
+ }
+ 
+@@ -172,6 +207,18 @@ static void nic_tx(RtlNic *s)
+         /* ph_portlist is a port mask, unless PKTHDR_HWLOOKUP asks the ASIC
+          * to look the destination up (the driver then sets portlist 7) */
+         portlist = rd32(ph + 12);
++        if (s->wire) {
++            if (portlist & 0x200000) {
++                portlist = s->wire_ports;
++            }
++            if (wire_full(s, portlist)) {
++                break;                  /* wire_run() comes back to it */
++            }
++            if (len >= 14) {
++                wire_tx(s, portlist & s->wire_ports, frame, len);
++            }
++            goto sent;
++        }
+         if (len >= 14 && ((portlist & 0x200000) ||
+                           (portlist & 0xff & (1u << s->port)))) {
+             qemu_send_packet(qemu_get_queue(s->nic), frame, len);
+@@ -182,6 +229,7 @@ static void nic_tx(RtlNic *s)
+                 qemu_send_packet(qemu_get_queue(s->cable[p]), frame, len);
+             }
+         }
++sent:
+         wr32(base + 4 * s->tx_idx, ent & ~DESC_OWN);
+         s->tx_idx = (ent & DESC_WRAP) ? 0 : s->tx_idx + 1;
+         s->cpuregs[CPUIISR / 4] |= IP_TX_DONE0;
+@@ -247,25 +295,21 @@ static uint32_t nc_port(RtlNic *s, NetClientState *nc)
+     return s->port;
+ }
+ 
+-static bool nic_can_receive(NetClientState *nc)
++static bool nic_rx_ready(RtlNic *s)
+ {
+-    RtlNic *s = qemu_get_nic_opaque(nc);
+-
+     return (s->cpuregs[CPUICR / 4] & RXCMD) && s->cpuregs[CPURPDCR0 / 4] &&
+            s->cpuregs[CPURMDCR0 / 4] && (s->sw_regs[0x4204 / 4] & 1);
+ }
+ 
+-static ssize_t nic_receive(NetClientState *nc, const uint8_t *buf,
+-                           size_t size)
++static ssize_t nic_rx(RtlNic *s, uint32_t port, const uint8_t *buf,
++                      size_t size)
+ {
+-    RtlNic *s = qemu_get_nic_opaque(nc);
+     uint32_t pr = s->cpuregs[CPURPDCR0 / 4], mr = s->cpuregs[CPURMDCR0 / 4];
+     uint32_t pent, ment, ph, mb, data;
+     uint8_t frame[1600];
+     size_t len = MIN(size, sizeof(frame) - 4);
+-    uint32_t port = nc_port(s, nc);
+ 
+-    if (!nic_can_receive(nc) || size < 6 || !nic_to_cpu(s, buf)) {
++    if (!nic_rx_ready(s) || size < 6 || !nic_to_cpu(s, buf)) {
+         return size;
+     }
+     pent = rd32(pr + 4 * s->rx_idx);
+@@ -481,6 +525,172 @@ static void nic_reset(DeviceState *dev)
+     nic_reset_rings(s);
+ }
+ 
++static bool nic_can_receive(NetClientState *nc)
++{
++    return nic_rx_ready(qemu_get_nic_opaque(nc));
++}
++
++static ssize_t nic_receive(NetClientState *nc, const uint8_t *buf,
++                           size_t size)
++{
++    RtlNic *s = qemu_get_nic_opaque(nc);
++
++    return nic_rx(s, nc_port(s, nc), buf, size);
++}
++
++/* Preamble, padding, FCS and inter-frame gap included. */
++static int64_t wire_ns(RtlNic *s, int len)
++{
++    return (int64_t)(MAX(len, 60) + 4 + 20) * 8000 / s->wire_mbps;
++}
++
++static gint wire_cmp(gconstpointer a, gconstpointer b, gpointer u)
++{
++    int64_t x = ((const WireEvent *)a)->t, y = ((const WireEvent *)b)->t;
++
++    return x < y ? -1 : 1;              /* equal times keep their order */
++}
++
++static void wire_rearm(RtlNic *s)
++{
++    WireEvent *e = g_queue_peek_head(&s->wire_q);
++    int64_t t = e ? e->t : -1;
++
++    if (s->wire_wake >= 0 && (t < 0 || s->wire_wake < t)) {
++        t = s->wire_wake;
++    }
++    if (t < 0) {
++        timer_del(s->wire_timer);
++    } else {
++        timer_mod_ns(s->wire_timer, t);
++    }
++}
++
++static void wire_queue(RtlNic *s, bool to_peer, int port, int64_t t,
++                       const uint8_t *buf, int len)
++{
++    WireEvent *e = g_new(WireEvent, 1);
++
++    e->t = t;
++    e->to_peer = to_peer;
++    e->port = port;
++    e->len = len;
++    memcpy(e->data, buf, len);
++    g_queue_insert_sorted(&s->wire_q, e, wire_cmp, NULL);
++}
++
++static bool wire_full(RtlNic *s, uint32_t portlist)
++{
++    int64_t lim = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                  s->wire_buf * wire_ns(s, 1514);
++
++    for (int p = 0; p < 5; p++) {
++        if ((portlist & s->wire_ports & (1u << p)) && s->tx_free[p] > lim) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static void wire_tx(RtlNic *s, uint32_t portlist, const uint8_t *buf, int len)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    len = MIN(len, 1600);
++    for (int p = 0; p < 5; p++) {
++        if (portlist & (1u << p)) {
++            s->tx_free[p] = MAX(s->tx_free[p], now) + wire_ns(s, len);
++            wire_queue(s, true, p, s->tx_free[p], buf, len);
++        }
++    }
++    wire_rearm(s);
++}
++
++static void wire_io(RtlNic *s, bool wr, void *buf, size_t len)
++{
++    size_t n = wr ? qemu_write_full(s->wire_fd, buf, len) : 0;
++
++    while (!wr && n < len) {
++        ssize_t r = read(s->wire_fd, (char *)buf + n, len - n);
++
++        if (r <= 0 && !(r < 0 && errno == EINTR)) {
++            break;
++        }
++        n += MAX(r, 0);
++    }
++    if (n != len) {
++        info_report("rtl8196e: the wire peer has left");
++        exit(0);
++    }
++}
++
++/* Hand the peer one event and take what it sends and when it runs next. */
++static void wire_call(RtlNic *s, char type, int port, int64_t t,
++                      uint8_t *buf, int len)
++{
++    WireMsg m = { .type = type, .port = port, .len = len, .t = t };
++    uint8_t frame[1600];
++
++    wire_io(s, true, &m, sizeof(m));
++    if (len) {
++        wire_io(s, true, buf, len);
++    }
++    for (;;) {
++        wire_io(s, false, &m, sizeof(m));
++        if (m.type != 'F') {
++            break;
++        }
++        if (m.len > sizeof(frame) || m.port > 4) {
++            error_report("rtl8196e: bad frame from the wire peer");
++            exit(1);
++        }
++        wire_io(s, false, frame, m.len);
++        s->rx_free[m.port] = MAX(s->rx_free[m.port], MAX(m.t, t)) +
++                             wire_ns(s, m.len);
++        wire_queue(s, false, m.port, s->rx_free[m.port], frame, m.len);
++    }
++    s->wire_wake = m.t < 0 ? -1 : MAX(m.t, t);
++}
++
++static void wire_run(void *opaque)
++{
++    RtlNic *s = opaque;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    for (;;) {
++        WireEvent *e = g_queue_peek_head(&s->wire_q);
++
++        if (s->wire_wake >= 0 && s->wire_wake <= now &&
++            (!e || s->wire_wake < e->t)) {
++            wire_call(s, 'T', 0, s->wire_wake, NULL, 0);
++        } else if (e && e->t <= now) {
++            g_queue_pop_head(&s->wire_q);
++            if (e->to_peer) {
++                wire_call(s, 'F', e->port, e->t, e->data, e->len);
++            } else {
++                nic_rx(s, e->port, e->data, e->len);
++            }
++            g_free(e);
++        } else {
++            break;
++        }
++    }
++    nic_tx(s);
++    wire_rearm(s);
++}
++
++static void wire_open(RtlNic *s, Error **errp)
++{
++    s->wire_fd = unix_connect(s->wire, errp);
++    if (s->wire_fd < 0) {
++        return;
++    }
++    g_queue_init(&s->wire_q);
++    s->wire_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, wire_run, s);
++    s->wire_wake = 0;
++    wire_rearm(s);
++}
++
+ static NetClientInfo nic_info = {
+     .type = NET_CLIENT_DRIVER_NIC,
+     .size = sizeof(NICState),
+@@ -514,9 +724,16 @@ static void nic_realize(DeviceState *dev, Error **errp)
+                                        dev->id, &dev->mem_reentrancy_guard, s);
+         }
+     }
++    if (s->wire) {
++        wire_open(s, errp);
++    }
+ }
+ 
+ static const Property nic_props[] = {
++    DEFINE_PROP_STRING("wire", RtlNic, wire),
++    DEFINE_PROP_UINT32("wire-ports", RtlNic, wire_ports, 0x10),
++    DEFINE_PROP_UINT32("wire-mbps", RtlNic, wire_mbps, 100),
++    DEFINE_PROP_UINT32("wire-buf", RtlNic, wire_buf, 8),
+     DEFINE_NIC_PROPERTIES(RtlNic, conf),
+     DEFINE_PROP_UINT32("port", RtlNic, port, 4),
+     DEFINE_PROP_NETDEV("p0", RtlNic, cconf[0].peers),
+diff --git a/include/exec/icount.h b/include/exec/icount.h
+index 7a26b40..5f9694f 100644
+--- a/include/exec/icount.h
++++ b/include/exec/icount.h
+@@ -56,6 +56,9 @@ int64_t icount_get(void);
+  */
+ int64_t icount_to_ns(int64_t icount);
+ 
++/* move the virtual clock forward (qemu_plugin_update_ns) */
++void icount_set_virtual_clock(int64_t new_time);
++
+ /**
+  * icount_configure: configure the icount options, including "shift"
+  * @opts: Options to parse
+diff --git a/plugins/api-system.c b/plugins/api-system.c
+index fbf905c..5c8dd27 100644
+--- a/plugins/api-system.c
++++ b/plugins/api-system.c
+@@ -17,6 +17,8 @@
+ #include "hw/core/boards.h"
+ #include "qemu/plugin-memory.h"
+ #include "qemu/plugin.h"
++#include "qemu/timer.h"
++#include "exec/icount.h"
+ 
+ /*
+  * In system mode we cannot trace the binary being executed so the
+@@ -117,6 +119,18 @@ const void *qemu_plugin_request_time_control(void)
+ static void advance_virtual_time__async(CPUState *cpu, run_on_cpu_data data)
+ {
+     int64_t new_time = data.host_ulong;
++
++    if (icount_enabled()) {
++        /*
++         * The clock follows the instructions and skips idle time by itself:
++         * what the plugin gives is the total of its stalls, added on top.
++         */
++        static int64_t stalled;
++        int64_t delta = new_time - stalled;
++
++        stalled = new_time;
++        new_time = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + delta;
++    }
+     qemu_clock_advance_virtual_time(new_time);
+ }
+ 

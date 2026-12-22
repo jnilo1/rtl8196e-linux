@@ -28,6 +28,10 @@ point releases it carries; driver versions are those of the driver's own
 - `docs/CONFIGURATION.md`: every kernel option the port adds, with its default
   and its value in the reference configurations, and the run-time settings of
   the drivers.
+- `tests/qemu/nat`: estimates routed (NAT) throughput under QEMU on the clock of
+  a cost model fitted on the Lidl gateway, by GRO mode, software flow offload,
+  I-MEM policy and kind of traffic. It ranks configurations; its figures are
+  not a board's. It is a study tool, outside the CI image and the test suite.
 
 ### Changed
 

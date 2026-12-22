@@ -1,0 +1,6 @@
+{
+ "source": "Lidl gateway, Linux 6.18.68, driver 2.26, production I-MEM policy, 2026-12-22 (medians; Mbit/s, or percent of CPU used at 60 Mbit/s for cpu-*; idle: spare-CPU loops per second)",
+ "measured": {"rx1": 93.4, "rx8": 93.4, "tx1": 85.8, "tx8": 75.5, "udp-rx": 47.9, "udp-tx": 35.4,
+  "cpu-rx1": 58.1, "cpu-rx1-trust": 49.2, "cpu-rx8": 67.1, "cpu-rx8-trust": 63.3, "idle": 14651},
+ "fit": ["tx1", "tx8", "udp-rx", "udp-tx", "cpu-rx1", "cpu-rx1-trust", "cpu-rx8", "cpu-rx8-trust"]
+}

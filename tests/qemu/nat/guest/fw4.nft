@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The rules OpenWrt's fw4 writes for one LAN and one masqueraded WAN. build.sh
+# makes two files of it: as is (fw1.nft) and without the "#offload" lines (fw0.nft).
+table inet fw4 {
+flowtable ft { hook ingress priority filter; devices = { "eth0", "eth1" }; } #offload
+chain input { type filter hook input priority filter; policy drop; iif "lo" accept; ct state vmap { established : accept, related : accept }; iifname "br-lan" accept; reject; }
+chain forward { type filter hook forward priority filter; policy drop;
+meta l4proto { tcp, udp } flow add @ft; #offload
+ct state vmap { established : accept, related : accept }; iifname "br-lan" jump forward_lan; iifname "eth1" jump forward_wan; reject; }
+chain output { type filter hook output priority filter; policy accept; }
+chain prerouting { type filter hook prerouting priority filter; policy accept; iifname "br-lan" jump helper_lan; }
+chain helper_lan { }
+chain forward_lan { oifname "eth1" ct state invalid drop; oifname "eth1" accept; }
+chain forward_wan { ct status dnat accept; }
+chain dstnat { type nat hook prerouting priority dstnat; policy accept; }
+chain srcnat { type nat hook postrouting priority srcnat; policy accept; oifname "eth1" jump srcnat_wan; }
+chain srcnat_wan { meta nfproto ipv4 masquerade; }
+chain raw_prerouting { type filter hook prerouting priority raw; policy accept; }
+chain raw_output { type filter hook output priority raw; policy accept; }
+chain mangle_prerouting { type filter hook prerouting priority mangle; policy accept; }
+chain mangle_postrouting { type filter hook postrouting priority mangle; policy accept; oifname "eth1" tcp flags & (fin|syn|rst) == syn tcp option maxseg size set rt mtu; }
+chain mangle_input { type filter hook input priority mangle; policy accept; }
+chain mangle_output { type route hook output priority mangle; policy accept; }
+chain mangle_forward { type filter hook forward priority mangle; policy accept; iifname "eth1" tcp flags & (fin|syn|rst) == syn tcp option maxseg size set rt mtu; }
+}
