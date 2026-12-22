@@ -10,6 +10,14 @@ point releases it carries; driver versions are those of the driver's own
 
 ## [Unreleased]
 
+### Added
+
+- RX checksum observation for the Ethernet switch:
+  `CONFIG_RTL8196E_ETH_CSUM_OBSERVE`, default `n`, compares the switch's two
+  checksum bits with a software checksum of every received frame, through
+  `/proc/rtl8196e_csum_obs`. `tests/csum` generates the valid and corrupted
+  frames and checks the result, to characterise a board.
+
 ## [1.4.1] - 2026-12-21
 
 Linux 6.18.70 and 7.3.10.

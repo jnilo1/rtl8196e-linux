@@ -21,6 +21,7 @@
 #include <asm/io.h>
 #include "rtl8196e_ring.h"
 #include "rtl8196e_regs.h"
+#include "rtl8196e_csum_obs.h"
 
 /*
  * Compile-time guard on the descriptor ABI shared with the switch ASIC.
@@ -739,6 +740,7 @@ int rtl8196e_ring_rx_poll(struct rtl8196e_ring *ring, int budget,
 		skb->protocol = eth_type_trans(skb, dev);
 		/* Trust hardware checksums only for characterized IPv4 UDP. */
 		rtl8196e_rx_set_csum(dev, skb, ph->ph_flags);
+		rtl8196e_csum_obs_rx(skb, ph, ring->rx_idx, mbuf_index);
 		if (unlikely(ring->rx_debug_once == 0)) {
 			ring->rx_debug_once = 1;
 			netdev_dbg(dev, "rx first len=%u flags=0x%04x port=0x%02x vid=%u\n",

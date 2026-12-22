@@ -26,3 +26,16 @@ config RTL8196E_ETH_MULTI_IFACE
 
 	  It adds work to the RX and TX paths of every packet, so leave it off
 	  unless the board needs it. With it off, interface@1 is ignored.
+
+config RTL8196E_ETH_CSUM_OBSERVE
+	bool "Compare the RX checksum bits with software (study only)"
+	depends on RTL8196E_ETH=y && PROC_FS
+	default n
+	help
+	  Checksums every received frame in software and compares the result
+	  with the CSUM_IP_OK and CSUM_TCPUDP_OK bits of its descriptor. The
+	  counters and a bounded log are in /proc/rtl8196e_csum_obs. The RX
+	  checksum policy is the same as without it.
+
+	  It slows reception down and takes about 130 KiB of RAM. Say N unless
+	  you are characterising the switch with tests/csum.
