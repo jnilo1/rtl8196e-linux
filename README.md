@@ -20,7 +20,8 @@ kernel/
   configs/                 reference configuration per line
   imem/                    I-MEM placement tools (policies belong to each firmware)
   scripts/                 maintenance tools (extract_patches.sh)
-docs/                      PORTING.md: what carries over to a new kernel line, how to debug a port
+docs/                      CONFIGURATION.md: every option of the port;
+                           PORTING.md: what carries over to a new kernel line, how to debug a port
 CHANGELOG.md               what each release changes, and what is not released yet
 tests/qemu/                QEMU Ethernet regression tests and optional I-cache replay
 ci/image/                  build image: toolchain, patched QEMU, cache tools (ghcr)
@@ -196,6 +197,8 @@ A firmware builds from its own kernel configuration. `kernel/configs/rtl8196e.co
 is the minimum it must contain to target this SoC (`CONFIG_REALTEK`,
 `CONFIG_SOC_RTL8196E`, `CONFIG_CPU_RLX4181`, `CONFIG_CPU_BIG_ENDIAN`); merge it
 over any base with `scripts/kconfig/merge_config.sh`, then `olddefconfig`.
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md) lists every option of the port,
+with its default and the value to use.
 
 Without `CVIMG`, the build stops at `vmlinuz.bin`. A firmware passes its own settings through the environment; `kernel/build_kernel.sh --help` lists them: `KCONFIG_FILE`, `IMEM_POLICY_DIR`, `TEXT_LAYOUT_ROOT`, `TOOLCHAIN_DIR`, `CVIMG`, `LOCALVERSION_BASE`, `BUILD_ROOT`, `IMAGE_OUT`. The platform places nothing in the on-chip I-MEM by itself: a firmware fills it with its own policy (`IMEM_POLICY_DIR`, tools in `kernel/imem/`), and without one the window stays empty.
 

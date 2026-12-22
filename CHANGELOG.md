@@ -25,6 +25,9 @@ point releases it carries; driver versions are those of the driver's own
   switch to memory. Characterise another board with `tests/csum` first. A
   firmware that enables it may want to select its I-MEM policy again. With the
   option off, the generated code does not change.
+- `docs/CONFIGURATION.md`: every kernel option the port adds, with its default
+  and its value in the reference configurations, and the run-time settings of
+  the drivers.
 
 ### Changed
 
