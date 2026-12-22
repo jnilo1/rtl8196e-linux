@@ -30,8 +30,11 @@ point releases it carries; driver versions are those of the driver's own
   the drivers.
 - `tests/qemu/nat`: estimates routed (NAT) throughput under QEMU on the clock of
   a cost model fitted on the Lidl gateway, by GRO mode, software flow offload,
-  I-MEM policy and kind of traffic. It ranks configurations; its figures are
-  not a board's. It is a study tool, outside the CI image and the test suite.
+  I-MEM policy and kind of traffic. First result: software flow offload with
+  GRO off routes one TCP flow at 2.6 to 3.0 times the default (GRO on, no
+  offload), and comes first for every kind of traffic tried. The bench ranks
+  configurations; no routed figure has been checked on a board. It is a study
+  tool, outside the CI image and the test suite.
 
 ### Changed
 
@@ -49,6 +52,9 @@ point releases it carries; driver versions are those of the driver's own
   frames were always checked in software, UDP included, and `ethtool -K` could
   not change it; `CONFIG_RTL8196E_ETH_RX_CSUM_TCP` would have had no effect
   there. Not yet run on a board. With one interface, nothing changes.
+- Kernel watch: the report says that a new release of the long-term line starts
+  the kernel bump workflow (it still said "informs only"), and names a single
+  missing release once instead of as a range.
 
 ### Removed
 
