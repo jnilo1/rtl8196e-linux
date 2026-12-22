@@ -1627,6 +1627,9 @@ static int rtl8196e_wan_create(struct device *dev, struct rtl8196e_priv *priv)
 	wan->min_mtu = 576;
 	wan->max_mtu = priv->wan_iface.mtu;
 	wan->mtu = priv->wan_iface.mtu;
+	/* rtl8196e_rx_set_csum() tests the receiving netdev: same policy as eth0 */
+	wan->features |= NETIF_F_RXCSUM;
+	wan->hw_features |= NETIF_F_RXCSUM;
 	netif_carrier_off(wan);
 	priv->ndev->features |= NETIF_F_HW_VLAN_CTAG_TX;
 	priv->wan_ndev = wan;

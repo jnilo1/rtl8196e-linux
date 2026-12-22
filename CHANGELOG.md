@@ -38,6 +38,14 @@ point releases it carries; driver versions are those of the driver's own
   not change. One made from `kernel/configs/rtl8196e.config` alone moves to `y`
   at the next `olddefconfig`, unless its `.config` says `n`.
 
+### Fixed
+
+- Ethernet driver 2.27: the second interface (`interface@1`,
+  `CONFIG_RTL8196E_ETH_MULTI_IFACE`) now advertises RX checksum offload. Its
+  frames were always checked in software, UDP included, and `ethtool -K` could
+  not change it; `CONFIG_RTL8196E_ETH_RX_CSUM_TCP` would have had no effect
+  there. Not yet run on a board. With one interface, nothing changes.
+
 ### Removed
 
 - What was left of `CONFIG_RTL8196E_IMEM_DEFAULT_PLACEMENT`, removed in v1.2.0:

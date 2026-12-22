@@ -9,7 +9,7 @@
 | **Audited code** | driver 2.24 |
 | **Last audit pass** | 2026-07-30 — A4, LED functional validation/fix |
 | **Last fully audited baseline** | v2.23 |
-| **Post-baseline changes** | v2.24: board-aware true LAN LED off (ETHDRV-016); v2.25: every member port brought up (PHY init, carrier, PHY-interface watchdog), reviewed at merge (R1); v2.26: optional second interface (`CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off), reviewed at merge (R2); with the option off, no datapath change; v2.27: opt-in TCP RX checksum (`CONFIG_RTL8196E_ETH_RX_CSUM_TCP`, default off, §1.3); with it off, no code change |
+| **Post-baseline changes** | v2.24: board-aware true LAN LED off (ETHDRV-016); v2.25: every member port brought up (PHY init, carrier, PHY-interface watchdog), reviewed at merge (R1); v2.26: optional second interface (`CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off), reviewed at merge (R2); with the option off, no datapath change; v2.27: opt-in TCP RX checksum (`CONFIG_RTL8196E_ETH_RX_CSUM_TCP`, default off, §1.3); with it off, no code change; `NETIF_F_RXCSUM` on the second interface (§1.3) |
 | **Validation state** | A2 hardening bench/field evidence plus A3 static revalidation; A4 true-off mechanism visually validated on Lidl and compiled for both boards and both kernel lines; Sengled G4 not yet visually checked |
 | **Maintained kernels** | Linux 6.18 and 7.3, identical driver source |
 | **Current finding registry** | §4 |
@@ -147,6 +147,14 @@ which the bits cannot. `CONFIG_RTL8196E_ETH_RX_CSUM_TCP` enables it for devices
 that receive a lot of TCP themselves. Forwarding was not measured; with GRO on,
 a segment damaged in memory would leave with a recomputed, valid checksum.
 `CONFIG_RTL8196E_ETH_CSUM_OBSERVE` remains a study aid, off by default.
+
+**Second interface, fixed in v2.27.** v2.26 did not set `NETIF_F_RXCSUM` on the
+`interface@1` netdev, and the policy tests the flag of the receiving netdev: its
+frames were all `CHECKSUM_NONE`, UDP included, and ethtool could not change it.
+The error was on the safe side: the stack checked every frame. Both netdevs now
+advertise the flag. Checked on the QEMU model, which always sets both bits; the
+bits have been compared with software checksums on port 4 of a Lidl board only,
+never on a board's WAN port.
 
 Both policies ran on one image, with the consuming firmware's I-MEM selection
 unchanged by the study code (`rtl8196e_ring_rx_poll` is not in it). The text

@@ -102,6 +102,8 @@ audit history in `AUDIT.md`, per-release throughput in rtl8196e-gateway's `PERFO
     allocation failures) are counted on eth0, whichever port they came
     in on.
   - eth0's RX and TX counters cover both interfaces. eth1 counts only its own traffic.
+  - Both netdevs advertise `NETIF_F_RXCSUM` and follow the same RX checksum
+    policy; `ethtool -K` sets it for each one separately.
   - Taking eth0 down leaves an active eth1 administratively up without carrier.
     Frames sent through eth1 are dropped until eth0 comes back up.
   - Take eth0 down before changing eth1's MTU or MAC address. For a MAC
@@ -165,7 +167,7 @@ The four `.c` files build into `rtl8196e_eth.o` (`Makefile` in this directory).
   unfragmented IPv4 TCP as well, for devices that terminate a lot of TCP.
   Validate a board with `tests/csum` before enabling it.
   `NETIF_F_RXCSUM` remains in `hw_features`, so ethtool can force
-  `CHECKSUM_NONE` globally. This policy intentionally accepts the historical
+  `CHECKSUM_NONE` for every frame of the interface. This policy intentionally accepts the historical
   software-TCP checksum cost in exchange for checksum integrity.
 - Descriptor geometry: each `rtl_pktHdr` occupies whole cache lines of its
   own: a 32-B slot, two 16-B D-cache lines (`struct rtl8196e_pkthdr_slot`,
