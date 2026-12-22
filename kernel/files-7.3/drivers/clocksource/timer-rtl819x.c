@@ -3,13 +3,13 @@
  * Realtek RTL819x timer / clocksource driver.
  *
  * TC1 is the continuous clocksource. TC0 is the one-shot clockevent.
- * The default protected path uses COUNTER mode and verifies every start.
- * With CONFIG_RTL819X_TC0_DNT, TC0 enters TIMER mode once and every deadline
- * updates DATA0 while EN stays high; there is no runtime mode switch.
+ * With CONFIG_RTL819X_TC0_DNT, the default, TC0 enters TIMER mode once and every
+ * deadline updates DATA0 while EN stays high; there is no runtime mode switch.
+ * Without it, the protected path uses COUNTER mode and verifies every start.
  *
  * Field failures had EN and DATA0 correctly visible while COUNT0 was zero.
  * That is consistent with, but does not prove, a missed slow-domain capture
- * of the TC0_EN re-arm edge. DNT avoids that edge and remains opt-in.
+ * of the TC0_EN re-arm edge. DNT avoids that edge.
  */
 
 #include <linux/bitops.h>
@@ -143,7 +143,7 @@ static bool rtl819x_tc0_started(void)
 	return false;
 }
 
-/* Default path: after a real timeout, issue a fresh EN edge up to four times. */
+/* Protected path: after a real timeout, issue a fresh EN edge up to four times. */
 static void rtl819x_protected_arm(unsigned long delta)
 {
 	u32 ctrl;

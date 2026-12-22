@@ -10,7 +10,7 @@
 | **Audited code** | driver 1.3 (`DRV_VERSION` in `timer-rtl819x.c`) |
 | **Last audit pass** | 2026-07-29 — A1, full production audit |
 | **Last fully audited baseline** | v1.3 |
-| **Post-baseline changes** | none |
+| **Post-baseline changes** | Kconfig default of `CONFIG_RTL819X_TC0_DNT` from `n` to `y`; no code change |
 | **Validation state** | build and DNT feasibility/soak passed; DNT (`CONFIG_RTL819X_TC0_DNT=y`) has shipped in every image since v4.0.0 |
 | **Maintained kernels** | Linux 6.18 and 7.3, identical source |
 | **Current finding registry** | `Disposition` below |
@@ -57,14 +57,14 @@ an inference, not a vendor-documented erratum.
 
 ## TC0 operating modes
 
-`CONFIG_RTL819X_TC0_DNT=n` is the Kconfig default, but no shipped image uses
-it. It uses protected COUNTER-mode
+`CONFIG_RTL819X_TC0_DNT=n` is kept for comparison; no shipped image uses it. It
+was the Kconfig default up to platform v1.4.1. It uses protected COUNTER-mode
 arming: disable, load DATA0, enable, then prove progress from COUNT0 over a
 bounded TC1 window; it retries a fresh enable edge up to four times. CTRL
 readback is not accepted as proof because it only reflects the bus register.
 
-`CONFIG_RTL819X_TC0_DNT=y` is the production DNT path, set in both shipped
-configurations. At the first
+`CONFIG_RTL819X_TC0_DNT=y` is the production DNT path and the Kconfig default.
+At the first
 clockevent it masks/acknowledges TC0, enters TIMER mode once, and keeps TC0_EN
 set. Each later deadline writes DATA0 then enables the IRQ while preserving a
 pending minimum-delta expiry. ISR and NO_HZ shutdown only operate on IR; they

@@ -26,6 +26,15 @@ point releases it carries; driver versions are those of the driver's own
   firmware that enables it may want to select its I-MEM policy again. With the
   option off, the generated code does not change.
 
+### Changed
+
+- `CONFIG_RTL819X_TC0_DNT` now defaults to `y`: Timer 0 stays enabled between
+  events, as in every image shipped since v4.0.0 and in the reference
+  configurations. The default was `n`, a path no shipped image uses, and its
+  help advised against `y`. A configuration that already names the option does
+  not change. One made from `kernel/configs/rtl8196e.config` alone moves to `y`
+  at the next `olddefconfig`, unless its `.config` says `n`.
+
 ## [1.4.1] - 2026-12-21
 
 Linux 6.18.70 and 7.3.10.

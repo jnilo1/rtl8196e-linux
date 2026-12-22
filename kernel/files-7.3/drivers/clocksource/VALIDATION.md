@@ -11,9 +11,8 @@
 ## Required configuration
 
 `TICK_ONESHOT`, `NO_HZ_COMMON`, `NO_HZ_IDLE` and high-resolution timers must
-be enabled. `RTL819X_TC0_DNT` defaults to `n` in Kconfig; the shipped
-configurations set it to `y` at build time. HZ remains the kernel line's
-configured value.
+be enabled. `RTL819X_TC0_DNT` defaults to `y` in Kconfig, the value the shipped
+configurations use. HZ remains the kernel line's configured value.
 
 ## Hardware canary
 

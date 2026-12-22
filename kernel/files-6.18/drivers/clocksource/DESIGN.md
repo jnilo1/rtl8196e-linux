@@ -21,7 +21,7 @@ At 25 kHz the resolution is 40 us, the minimum deadline is 320 us, and the
 28-bit counter wraps after about 2 h 59 min. CDBR also clocks the watchdog;
 timer-rate changes require joint timer/watchdog validation.
 
-## Protected mode (Kconfig default, not shipped)
+## Protected mode (kept for comparison, not shipped)
 
 With `CONFIG_RTL819X_TC0_DNT=n`, Timer0 uses COUNTER mode. Every arm performs
 `disable -> DATA0 -> enable`, then observes COUNT0 against TC1. A zero COUNT0
@@ -30,7 +30,7 @@ echoes TC0_EN; the full sequence is retried up to four times. This path is
 safe but adds bounded busy-wait time while clockevent callbacks hold local IRQs
 off.
 
-## Do-not-toggle (production)
+## Do-not-toggle (default, production)
 
 With `CONFIG_RTL819X_TC0_DNT=y`, the first clockevent performs T1:
 
@@ -55,8 +55,9 @@ has no TC0 enable edge, no polling, and no runtime reversion.
 The suspected cause is a slow-domain capture failure of the enable edge: field
 register evidence and the DNT experiment support it, but do not establish a
 vendor erratum. DNT is a build-time choice with no runtime control interface:
-the Kconfig default is `n`, but both shipped configurations
-(`config-6.18-realtek.txt`, `config-7.3-realtek.txt`) set it to `y`.
+the Kconfig default is `y`, the path every image shipped since v4.0.0 uses. It
+was `n` up to platform v1.4.1, so an older configuration that does not name the
+option got the protected path.
 
 ## Security and performance invariants
 

@@ -1,6 +1,6 @@
 --- a/drivers/clocksource/Kconfig
 +++ b/drivers/clocksource/Kconfig
-@@ -598,6 +598,28 @@
+@@ -598,6 +598,30 @@
  	depends on MIPS_GIC
  	select TIMER_OF
  
@@ -14,17 +14,19 @@
 +	  clock divider shared with the on-chip watchdog.
 +
 +config RTL819X_TC0_DNT
-+	bool "Avoid TC0 enable-edge rearm (experimental canary)"
++	bool "Keep Timer0 enabled between events (do-not-toggle)"
 +	depends on CLKSRC_RTL819X
-+	default n
++	default y
 +	help
 +	  Keep Timer0 enabled in TIMER mode and reprogram its reload value instead
 +	  of generating a Timer0 enable edge for every one-shot event. This avoids
-+	  a suspected slow-domain enable capture failure on RTL8196E.
++	  a suspected slow-domain enable capture failure on RTL8196E, and the busy
++	  wait that the other path needs to detect it.
 +
-+	  Say N for the protected COUNTER-mode verified-arm path. Say Y only for a
-+	  controlled canary: this is build-time policy, with no DT, sysfs, debugfs,
-+	  or userspace runtime switch.
++	  Say Y: this is the path every shipped image uses. N selects the protected
++	  COUNTER-mode path, which verifies and retries every start; it is kept for
++	  comparison. This is build-time policy, with no DT, sysfs, debugfs, or
++	  userspace runtime switch.
 +
  config CLKSRC_PXA
  	bool "Clocksource for PXA or SA-11x0 platform" if COMPILE_TEST
