@@ -35,6 +35,12 @@ point releases it carries; driver versions are those of the driver's own
   not change. One made from `kernel/configs/rtl8196e.config` alone moves to `y`
   at the next `olddefconfig`, unless its `.config` says `n`.
 
+### Removed
+
+- What was left of `CONFIG_RTL8196E_IMEM_DEFAULT_PLACEMENT`, removed in v1.2.0:
+  the branches in `memcpy.S` and `csum_partial.S` that nothing could enable.
+  The generated code does not change.
+
 ## [1.4.1] - 2026-12-21
 
 Linux 6.18.70 and 7.3.10.
