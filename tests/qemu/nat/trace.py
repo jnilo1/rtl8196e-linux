@@ -50,12 +50,12 @@ def record(a, spec):
             nat_symbols(a.nm, a.vmlinux) if x.split()[-1] == 'icmp_echo']
     plugin = (f'{a.icache}/icache.so,out={d}/counts,trigger={trig[0]:#x},'
               f'imem_lo={sym["__iram"]:#x},imem_hi={sym["__iram_tail"]:#x},trace={d}/fetch')
-    r = nat.run(d, case, conf, a.vmlinux, imem=False, plugin=('-plugin', plugin))
+    r = nat.run(d, case, conf, a.vmlinux, imem=False, plugin=('-plugin', plugin), boot=a.boot)
     if not (d / 'fetch.1.gz').exists():
         raise RuntimeError(f'{spec}: a ping was lost, no complete interval')
     size = int(case[3:].split('-')[0]) if case.startswith('udp') else 1
     (d / 'capture.json').write_text(json.dumps(dict(
-        kernel_sha256=sha(a.vmlinux), flash_sha256=sha(sim.OUT / 'nat.cpio'),
+        kernel_sha256=sha(a.vmlinux), flash_sha256=sha(a.boot[1] if a.boot else sim.OUT / 'nat.cpio'),
         qemu_sha256=sha(sim.QEMU), plugin_sha256=sha(f'{a.icache}/icache.so'),
         symbols=sym, intervals=counters(d / 'counts'), direction=group,
         receiver_bytes=r['win']['rx'] * size if 'rx' in r['win'] else r['win']['got'],
@@ -72,8 +72,11 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     for x in ('vmlinux', 'nm', 'icache', 'out'):
         ap.add_argument('--' + x, required=True)
+    ap.add_argument('--dtb', help='as for nat.py')
+    ap.add_argument('--rootfs', help='as for nat.py')
     ap.add_argument('spec', nargs='+')
     a = ap.parse_args()
+    a.boot = (a.dtb, *nat.flash(a.dtb, a.rootfs)) if a.dtb else None
     with ProcessPoolExecutor(8) as ex:
         for r in ex.map(record, [a] * len(a.spec), a.spec):
             print(r)

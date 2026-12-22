@@ -37,7 +37,8 @@ point releases it carries; driver versions are those of the driver's own
   tool, outside the CI image and the test suite. Its `trace.py` records routed
   traffic to select an I-MEM policy for a router: in the model, a first one
   routes TCP 32 to 47 % faster than a policy selected on local TCP (offload,
-  GRO off).
+  GRO off). Both also boot a firmware's own kernel from flash (`--dtb`,
+  `--rootfs`).
 
 ### Changed
 

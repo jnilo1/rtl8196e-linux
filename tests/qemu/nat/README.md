@@ -150,10 +150,25 @@ of the wire; "N302R" is that port's 6.18.68 policy, all 82 sections.
 | TCP, WAN to LAN | offload, GRO on | 36.4 | 44.6 | **50.7** |
 | TCP, WAN to LAN | default | 19.3 | 22.8 | **25.0** |
 
-It is ahead in the 27 cases tried (nine kinds of traffic, three settings), most
+The first one is ahead in the 27 cases tried (nine kinds of traffic, three settings), most
 of which were not in the captures. Of its 111 sections, 28 are in the N302R's
 policy. With weight 0 the offload figures are about the same, but the default
 settings lose up to 9 % to the N302R's policy.
+
+A firmware's own kernel, without an initramfs, boots from flash: `nat.py` and
+`trace.py` take its devicetree and the label of the partition to put the guest
+in (`--dtb FILE --rootfs firmware`; needs `fdtget` and `mksquashfs`). The same
+selection on the kernel of the N302R port (its commit 8100312, 6.18.68, built
+with its own compiler and checks; there "GRO on" means GRO list, OpenWrt's
+default):
+
+| Traffic | Settings | Its policy | Selected here |
+|---|---|---:|---:|
+| TCP, WAN to LAN | offload, GRO off | 65.0 | **101.7** |
+| TCP, LAN to WAN | offload, GRO off | 64.3 | **99.8** |
+| TCP, 8 flows, WAN to LAN | offload, GRO off | 67.6 | **91.6** |
+| TCP, WAN to LAN | offload, GRO on | 57.6 | **68.6** |
+| TCP, WAN to LAN | no offload, GRO on | 26.7 | **31.2** |
 
 Such a policy belongs to one kernel and one configuration: with
 `CONFIG_SLUB_TINY` off, the build refused this one for a function that no
