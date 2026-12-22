@@ -179,6 +179,10 @@ class Host:
                 self.listen[dp](s)
                 s.rx(l4)
 
+    def ping(self, dst):
+        b = struct.pack('!BBHHH', 8, 0, 0, 1, 1) + bytes(32)
+        self.ip_tx(dst, 1, b[:2] + struct.pack('!H', 0xffff - csum(b)) + b[4:])
+
     def udp_tx(self, sp, dst, dp, data):
         self.ip_tx(dst, 17, struct.pack('!HHHH', sp, dp, 8 + len(data), 0) + data)
 

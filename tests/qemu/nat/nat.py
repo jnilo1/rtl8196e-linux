@@ -44,6 +44,7 @@ class Bench:
         self.win = {}
         self.lan.on_ping = self.start   # the guest pings when it is ready
         self.mark = None
+        self.trace = False
 
     def start(self, _):
         if self.started:
@@ -115,12 +116,17 @@ class Bench:
         return dict(got=sum(x.got for x in t), retx=sum(x.retx for x in t),
                     ooo=sum(x.ooo for x in t))
 
-    def begin(self):
+    def edge(self):
         self.mark()
+        if self.trace:                  # the I-cache plugin closes its interval on icmp_echo()
+            self.lan.ping(socket.inet_aton('192.168.1.1'))
+
+    def begin(self):
+        self.edge()
         self.c0, self.t1 = self.count(), self.W.now
 
     def end(self):
-        self.mark()
+        self.edge()
         c = self.count()
         self.win = {k: c[k] - self.c0[k] for k in c}
         self.win['ns'] = self.W.now - self.t1
@@ -128,14 +134,15 @@ class Bench:
         self.W.at(self.W.now + 20 * w.MS, lambda: setattr(self.W, 'stop', True))
 
 
-def run(d, case, conf, vmlinux, imem=True, costs=None):
+def run(d, case, conf, vmlinux, imem=True, costs=None, plugin=()):
     d = Path(d)
     d.mkdir(parents=True, exist_ok=True)
     gro, off = conf.split('/')
     b = Bench(d, case)
+    b.trace = bool(plugin)
     m = sim.Machine(d, vmlinux, sim.OUT / 'n302r.dtb', f'rdinit=/init gro={gro} off={off}',
                     0x11, lanport=1, costs=costs, imem=imem,
-                    extra=('-initrd', str(sim.OUT / 'nat.cpio')))
+                    extra=('-initrd', str(sim.OUT / 'nat.cpio'), *plugin))
     b.mark = m.mark
     b.W.at(60 * w.SEC, lambda: setattr(b.W, 'stop', True))
     try:

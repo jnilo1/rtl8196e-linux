@@ -19,6 +19,7 @@ board.**
   SACK, congestion window) and an iperf3 client. It checks every checksum.
 - `nat.py` boots a router (bridge with `eth0`, `eth1` masqueraded, the rules
   OpenWrt's fw4 writes) and measures one second per case.
+- `trace.py` records the same traffic to select an I-MEM policy (below).
 - `calibrate.py` boots a firmware's own kernel and iperf3, and compares with
   what the board gave.
 
@@ -111,6 +112,53 @@ Linux 6.18.70 with driver 2.27, 6.18.68 I-MEM policy of the N302R port less
 - Another set of costs (random line 200 ns, following line 90 ns, cache
   operation 120 ns) moves the figures by 3 to 16 % and keeps offload with GRO
   off first.
+
+## Selecting an I-MEM policy on routed traffic
+
+A policy selected on TCP that ends on the device does not hold the routing
+code. `trace.py` records the instruction fetches of the bench's traffic in the
+format of `../icache`, on a kernel whose I-MEM window is empty; the gateway's
+`search_replay.py` (`scripts/imem/` of its kernel directory) then picks the
+sections that avoid the most I-cache misses.
+
+```bash
+# REF: the target's exact configuration, built with IMEM_POLICY_DISABLE=1
+# IMEM_EMPTY=1 VMLINUX_LINK_MAP=1; KIT gets icache.so and icache-replay.
+# QEMU_SRC: the source tree of this bench's patched QEMU.
+QEMU_SRC=/path/to/patched/qemu-src OUT=KIT tests/qemu/icache/build.sh
+tests/qemu/nat/trace.py --vmlinux REF/vmlinux --nm ${CROSS_COMPILE}nm --icache KIT --out CAP \
+    tcp1-down:off/1:TX tcp1-up:off/1:TX tcp8-down:off/1:TX tcp1-down:on/0:RX tcp1-up:on/0:RX
+search_replay.py --platform . --build REF --kit KIT --cross ${CROSS_COMPILE} --out NEW --rx-weight 0.1 \
+    --tx CAP/tcp1-down-off-1 --tx CAP/tcp1-up-off-1 --tx CAP/tcp8-down-off-1 \
+    --rx CAP/tcp1-down-on-0 --rx CAP/tcp1-up-on-0
+```
+
+`TX` and `RX` only name two groups of captures here: weight 1 (offload, GRO
+off) and the weight given to the search (default settings). The policy is
+`NEW/candidate.tsv`.
+
+First result, 2026-12-22: Linux 6.18.70 in this bench's configuration with
+`CONFIG_SLUB_TINY=y`. Mbit/s divided by the CPU use, to compare past the limit
+of the wire; "N302R" is that port's 6.18.68 policy, all 82 sections.
+
+| Traffic | Settings | Empty window | N302R | Selected here |
+|---|---|---:|---:|---:|
+| TCP, WAN to LAN | offload, GRO off | 57.7 | 67.2 | **98.5** |
+| TCP, LAN to WAN | offload, GRO off | 56.2 | 65.5 | **94.9** |
+| TCP, 8 flows, WAN to LAN | offload, GRO off | 59.3 | 69.3 | **93.1** |
+| TCP, 8 flows, LAN to WAN | offload, GRO off | 56.4 | 67.2 | **88.5** |
+| TCP, WAN to LAN | offload, GRO on | 36.4 | 44.6 | **50.7** |
+| TCP, WAN to LAN | default | 19.3 | 22.8 | **25.0** |
+
+It is ahead in the 27 cases tried (nine kinds of traffic, three settings), most
+of which were not in the captures. Of its 111 sections, 28 are in the N302R's
+policy. With weight 0 the offload figures are about the same, but the default
+settings lose up to 9 % to the N302R's policy.
+
+Such a policy belongs to one kernel and one configuration: with
+`CONFIG_SLUB_TINY` off, the build refused this one for a function that no
+longer exists. Select it again on the target's own kernel, and confirm it on a
+board: the gain above comes from the model only.
 
 ## Limits
 

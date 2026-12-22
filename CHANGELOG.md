@@ -34,7 +34,10 @@ point releases it carries; driver versions are those of the driver's own
   GRO off routes one TCP flow at 2.6 to 3.0 times the default (GRO on, no
   offload), and comes first for every kind of traffic tried. The bench ranks
   configurations; no routed figure has been checked on a board. It is a study
-  tool, outside the CI image and the test suite.
+  tool, outside the CI image and the test suite. Its `trace.py` records routed
+  traffic to select an I-MEM policy for a router: in the model, a first one
+  routes TCP 32 to 47 % faster than a policy selected on local TCP (offload,
+  GRO off).
 
 ### Changed
 
