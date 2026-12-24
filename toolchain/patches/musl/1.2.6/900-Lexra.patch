@@ -291,17 +291,13 @@ diff -urN musl-1.2.6/src/thread/mips/syscall_cp.s musl-1.2.6-lexra/src/thread/mi
  	bne     $4, $0, __cp_cancel
  	move    $2, $5
  	move    $4, $6
-@@ -46,8 +49,15 @@
+@@ -46,8 +49,10 @@
  	.gpword .
  	.gpword __cancel
  1:	lw      $3, ($ra)
-+#if defined(__mlx4380)
-+	lw      $25, 4($ra)
-+	subu    $3, $ra, $3
-+#else
- 	subu    $3, $ra, $3
+-	subu    $3, $ra, $3
  	lw      $25, 4($ra)
-+#endif
++	subu    $3, $ra, $3
  	addu    $25, $25, $3
  	jr      $25
  	move    $ra, $2

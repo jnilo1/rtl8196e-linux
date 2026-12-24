@@ -66,6 +66,10 @@ point releases it carries; driver versions are those of the driver's own
   the kernel bump workflow (it still said "informs only"), and names a single
   missing release once instead of as a range.
 
+- Toolchain: `pthread_cancel()` of a thread blocked in a system call crashed the
+  program. `900-Lexra` put an `#if`/`#else` in musl's `syscall_cp.s`, which is
+  not preprocessed: both branches were assembled. Programs must be linked again
+  with the rebuilt toolchain.
 - Documentation: `toolchain/TOOLCHAIN_UPDATE.md` and `CLAUDE.md` said that the
   core has no `ll`/`sc` and that musl avoids them. The core executes them, and
   musl uses them.
