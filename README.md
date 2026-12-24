@@ -20,7 +20,8 @@ kernel/
   configs/                 reference configuration per line
   imem/                    I-MEM placement tools (policies belong to each firmware)
   scripts/                 maintenance tools (extract_patches.sh)
-docs/                      CONFIGURATION.md: every option of the port;
+docs/                      ARCHITECTURE.md: the SoC and its core, with the evidence for each fact;
+                           CONFIGURATION.md: every option of the port;
                            PORTING.md: what carries over to a new kernel line, how to debug a port
 CHANGELOG.md               what each release changes, and what is not released yet
 tests/qemu/                QEMU Ethernet regression tests and optional I-cache replay
@@ -32,7 +33,7 @@ ci/bump/                   kernel bump: move the lines to new point releases, PA
 ## Toolchain
 
 The RLX4181 is not a stock MIPS core: it is a MIPS I class core without
-`ll`/`sc`, and it has Lexra-specific instructions. It does execute the unaligned
+`sync` or 64-bit instructions, and it has Lexra-specific instructions. It does execute the unaligned
 load/store instructions (`lwl`/`lwr`/`swl`/`swr`), which the toolchain leaves
 enabled. The kernel and everything that runs on the SoC are built with
 `mips-lexra-linux-musl`, a GCC / binutils / musl toolchain patched for Lexra.

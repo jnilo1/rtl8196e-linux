@@ -1,7 +1,26 @@
 diff -urN gcc-15.2.0/gcc/config/mips/mips.cc gcc-15.2.0-lexra/gcc/config/mips/mips.cc
 --- a/gcc/config/mips/mips.cc	2025-08-08 08:51:40.583349957 +0200
 +++ b/gcc/config/mips/mips.cc	2026-04-16 21:11:19.622373249 +0200
-@@ -20473,6 +20473,10 @@
+@@ -14631,7 +14631,7 @@
+   mips_multi_start ();
+ 
+   /* Output the release side of the memory barrier.  */
+-  if (need_atomic_barrier_p (model, true))
++  if (GENERATE_SYNC && need_atomic_barrier_p (model, true))
+     {
+       if (required_oldval == 0 && TARGET_OCTEON)
+ 	{
+@@ -14761,7 +14761,8 @@
+     mips_multi_add_insn ("li\t%0,1", cmp, NULL);
+ 
+   /* Output the acquire side of the memory barrier.  */
+-  if (TARGET_SYNC_AFTER_SC && need_atomic_barrier_p (model, false))
++  if (GENERATE_SYNC && TARGET_SYNC_AFTER_SC
++      && need_atomic_barrier_p (model, false))
+     mips_multi_add_insn ("sync", NULL);
+ 
+   /* Output the exit label, if needed.  */
+@@ -20473,6 +20474,10 @@
    if (mips_arch_info == 0)
      mips_set_architecture (mips_default_arch ());
  
@@ -82,16 +101,25 @@ diff -urN gcc-15.2.0/gcc/config/mips/mips.h gcc-15.2.0-lexra/gcc/config/mips/mip
  
  /* ISA has LDC1 and SDC1.  */
  #define ISA_HAS_LDC1_SDC1	(!ISA_MIPS1				\
-@@ -1359,7 +1375,7 @@
+@@ -1359,17 +1375,21 @@
  #define ISA_HAS_SYNCI (mips_isa_rev >= 2 && !TARGET_MIPS16)
  
  /* ISA includes sync.  */
 -#define ISA_HAS_SYNC ((mips_isa >= MIPS_ISA_MIPS2 || TARGET_MIPS3900)	\
 +#define ISA_HAS_SYNC ((mips_isa >= MIPS_ISA_MIPS2 || TARGET_MIPS3900 || TARGET_LX5380)	\
  		      && (!TARGET_MIPS16 || ISA_HAS_MIPS16E2))
++/* The LX4380 has ll and sc but no sync: the kernel emulates it, at over
++   1 us each.  Its systems have a single core, so barriers only have to
++   stop the compiler.  */
  #define GENERATE_SYNC			\
-   (target_flags_explicit & MASK_LLSC	\
-@@ -1369,7 +1385,7 @@
+-  (target_flags_explicit & MASK_LLSC	\
+-   ? TARGET_LLSC && !TARGET_MIPS16	\
+-   : ISA_HAS_SYNC)
++  (!TARGET_LX4380			\
++   && (target_flags_explicit & MASK_LLSC \
++       ? TARGET_LLSC && !TARGET_MIPS16	\
++       : ISA_HAS_SYNC))
+ 
  /* ISA includes ll and sc.  Note that this implies ISA_HAS_SYNC
     because the expanders use both ISA_HAS_SYNC and ISA_HAS_LL_SC
     instructions.  */

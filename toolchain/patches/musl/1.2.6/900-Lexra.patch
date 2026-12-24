@@ -19,15 +19,16 @@ diff -urN musl-1.2.6/arch/mips/atomic_arch.h musl-1.2.6-lexra/arch/mips/atomic_a
  	__asm__ __volatile__ (
  		".set push ; .set mips2\n\t"
  		"sc %0, %1"
-@@ -43,7 +43,13 @@
+@@ -43,7 +43,14 @@
  #define a_barrier a_barrier
  static inline void a_barrier()
  {
 -#if __mips < 2
 +#if defined(__mlx4380)
-+	__asm__ __volatile__ (
-+		".set push ; .set mips2 ; sync ; .set pop"
-+		: : : "memory");
++	/* The core has no sync: the kernel emulates it, at over 1 us each.
++	 * Every lx4380 system has a single core, so only the compiler can
++	 * reorder what another thread sees. */
++	__asm__ __volatile__ ("" : : : "memory");
 +#elif defined(__mlx5380)
 +	__asm__ __volatile__ ("sync" : : : "memory");
 +#elif __mips < 2
@@ -290,17 +291,13 @@ diff -urN musl-1.2.6/src/thread/mips/syscall_cp.s musl-1.2.6-lexra/src/thread/mi
  	bne     $4, $0, __cp_cancel
  	move    $2, $5
  	move    $4, $6
-@@ -46,8 +49,15 @@
+@@ -46,8 +49,10 @@
  	.gpword .
  	.gpword __cancel
  1:	lw      $3, ($ra)
-+#if defined(__mlx4380)
-+	lw      $25, 4($ra)
-+	subu    $3, $ra, $3
-+#else
- 	subu    $3, $ra, $3
+-	subu    $3, $ra, $3
  	lw      $25, 4($ra)
-+#endif
++	subu    $3, $ra, $3
  	addu    $25, $25, $3
  	jr      $25
  	move    $ra, $2

@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jacques Nilo <jnilo@free.fr>
+Date: Thu, 24 Dec 2026 10:06:35 +0000
+Subject: [PATCH] target/mips/lexra: match the core measured on a board
+
+The user-space probes run on a Lidl Silvercrest gateway show four
+differences with this model:
+
+- sync is not implemented: it raises Reserved Instruction, and the kernel
+  emulates it.
+- an exception between ll and sc makes sc fail. rfe now drops the
+  reservation, as eret does on other MIPS. Without it, a preempted ll/sc
+  sequence lost updates.
+- PRId reads 0x0000cd01, the value of the LX4380 data sheet (release 2.1).
+- tlbwr replaces 28 of the 32 entries, not 24. The same data sheet gives a
+  read-only Wired register (CP0 register 6) that reads 4 with 32 entries.
+  The model read 0 there. Wired itself has not been read on a board.
+---
+ target/mips/cpu-defs.c.inc            |  2 +-
+ target/mips/tcg/system/lexra_helper.c |  6 +++++-
+ target/mips/tcg/translate.c           | 13 +++++++------
+ 3 files changed, 13 insertions(+), 8 deletions(-)
+
+diff --git a/target/mips/cpu-defs.c.inc b/target/mips/cpu-defs.c.inc
+index 0fafd77..c230c2c 100644
+--- a/target/mips/cpu-defs.c.inc
++++ b/target/mips/cpu-defs.c.inc
+@@ -83,7 +83,7 @@ const mips_def_t mips_defs[] =
+          * the MIPS32 instructions the chip lacks (see decode_lexra()).
+          */
+         .name = "rlx4181",
+-        .CP0_PRid = 0x0000cd00,
++        .CP0_PRid = 0x0000cd01, /* read on a Lidl Silvercrest gateway */
+         .CP0_Config0 = MIPS_CONFIG0 | (MMU_TYPE_R3000 << CP0C0_MT),
+         .CP0_Config1 = MIPS_CONFIG1 | (31 << CP0C1_MMU),
+         .CP0_Config2 = MIPS_CONFIG2,
+diff --git a/target/mips/tcg/system/lexra_helper.c b/target/mips/tcg/system/lexra_helper.c
+index 9928e83..0e58aa0 100644
+--- a/target/mips/tcg/system/lexra_helper.c
++++ b/target/mips/tcg/system/lexra_helper.c
+@@ -23,7 +23,7 @@
+ #define LX_ST_STACK     0x3f
+ #define LX_ST_MIRROR    0xf040ff00  /* CU3..0, BEV, IM7..0 */
+ #define LX_NTLB         32
+-#define LX_TLB_WIRED    8
++#define LX_TLB_WIRED    4
+ #define LX_LO_G         0x100
+ #define LX_LO_V         0x200
+ #define LX_LO_D         0x400
+@@ -294,6 +294,8 @@ void helper_rfe(CPUMIPSState *env)
+ {
+     env->lexra.status = (env->lexra.status & ~0xf) |
+                         ((env->lexra.status >> 2) & 0xf);
++    /* An exception breaks an ll/sc sequence: no sc address matches 1. */
++    env->lladdr = 1;
+     lexra_sync_status(env);
+ }
+ 
+@@ -310,6 +312,8 @@ target_ulong helper_lexra_mfc0(CPUMIPSState *env, uint32_t reg, uint32_t sel)
+         return (int32_t)env->lexra.entrylo;
+     case 4:
+         return (int32_t)env->lexra.context;
++    case 6: /* Wired, read-only */
++        return LX_TLB_WIRED;
+     case 8:
+         return env->CP0_BadVAddr;
+     case 10:
+diff --git a/target/mips/tcg/translate.c b/target/mips/tcg/translate.c
+index 4bfe553..a463fa1 100644
+--- a/target/mips/tcg/translate.c
++++ b/target/mips/tcg/translate.c
+@@ -15034,11 +15034,12 @@ static bool decode_opc_legacy(CPUMIPSState *env, DisasContext *ctx)
+ /*
+  * Lexra RLX4181: MIPS-I (lwl/lwr/swl/swr included: the unit's T1b probe ran
+  * them, and the stock kernel's memcpy uses them) plus movn/movz, mad(u)/
+- * msub(u), ll/sc, sync, cache, sdbbp and the Lexra-only rfe/sleep/mflxc0/
+- * mtlxc0 and CP3 moves. The other MIPS32 instructions QEMU would accept
+- * raise Reserved Instruction: traps (tge/teq.. SIGILL on the unit), mul
+- * (SIGILL on the unit), clz/clo, branch-likely, pref, all of SPECIAL3
+- * (rdhwr SIGILLs on the unit; ext/ins, seb/seh) and eret/wait.
++ * msub(u), ll/sc, cache, sdbbp and the Lexra-only rfe/sleep/mflxc0/mtlxc0
++ * and CP3 moves. The other MIPS32 instructions QEMU would accept raise
++ * Reserved Instruction: sync (the kernel emulates it on the unit), traps
++ * (tge/teq.. SIGILL on the unit), mul (SIGILL on the unit), clz/clo,
++ * branch-likely, pref, all of SPECIAL3 (rdhwr SIGILLs on the unit; ext/ins,
++ * seb/seh) and eret/wait.
+  */
+ static bool decode_lexra(CPUMIPSState *env, DisasContext *ctx)
+ {
+@@ -15058,7 +15059,7 @@ static bool decode_lexra(CPUMIPSState *env, DisasContext *ctx)
+     case OPC_SPECIAL3:
+         goto ri;
+     case OPC_SPECIAL:
+-        if (funct >= 0x30 && funct <= 0x36) {
++        if (funct == 0x0f || (funct >= 0x30 && funct <= 0x36)) {
+             goto ri;
+         }
+         return false;
+-- 
+2.43.0
+

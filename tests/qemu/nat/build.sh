@@ -34,7 +34,7 @@ BUILD_ROOT=${BUILD_ROOT:-$PLATFORM/kernel}
 jobs=$(nproc)
 
 # QEMU
-TREE=96ed73011596d1a8219f978ddf873879d4700e46       # as in ../build_qemu.sh
+TREE=0ec8d6ef3460654029d32a6873106833969f1b5e       # as in ../build_qemu.sh
 Q=$OUT/qemu-src
 want=$(cat "$HERE"/patches/*.patch | sha256sum)
 if [ "$(cat "$OUT/qemu.stamp" 2>/dev/null)" != "$want" ]; then

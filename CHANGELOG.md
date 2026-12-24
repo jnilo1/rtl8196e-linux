@@ -28,6 +28,9 @@ point releases it carries; driver versions are those of the driver's own
 - `docs/CONFIGURATION.md`: every kernel option the port adds, with its default
   and its value in the reference configurations, and the run-time settings of
   the drivers.
+- `docs/ARCHITECTURE.md`: reference on the RTL8196E and its RLX4181 core. Each
+  fact says whether it was measured on a board, comes from a document or was
+  deduced; contradictions between sources and open points are listed.
 - `tests/qemu/nat`: estimates routed (NAT) throughput under QEMU on the clock of
   a cost model fitted on the Lidl gateway, by GRO mode, software flow offload,
   I-MEM policy and kind of traffic. First result: software flow offload with
@@ -44,6 +47,17 @@ point releases it carries; driver versions are those of the driver's own
   help advised against `y`. A configuration that already names the option does
   not change. One made from `kernel/configs/rtl8196e.config` alone moves to `y`
   at the next `olddefconfig`, unless its `.config` says `n`.
+- Toolchain: musl's atomics no longer execute `sync` for `lx4380`
+  (`900-Lexra`). The RLX4181 does not have the instruction: the kernel emulates
+  it, at about 1.2 µs each, and musl placed one before and one after every
+  atomic operation. A compiler barrier is enough on a single core. GCC did the
+  same around the C and C++ atomics and stops too (`970-Lexra`). The recipe
+  fingerprint changes: rebuild the toolchain (`LEXRA_REBUILD=1`), then the
+  userland.
+- QEMU model: patch `0009` aligns the core with a Lidl gateway. `sync` raises
+  Reserved Instruction, `sc` fails after an exception, PRId reads `0x0000cd01`,
+  and 4 TLB entries are wired instead of 8. A `tests/qemu/qemu-src` tree built
+  before must be built again in a fresh directory.
 
 ### Fixed
 
@@ -55,6 +69,14 @@ point releases it carries; driver versions are those of the driver's own
 - Kernel watch: the report says that a new release of the long-term line starts
   the kernel bump workflow (it still said "informs only"), and names a single
   missing release once instead of as a range.
+
+- Toolchain: `pthread_cancel()` of a thread blocked in a system call crashed the
+  program. `900-Lexra` put an `#if`/`#else` in musl's `syscall_cp.s`, which is
+  not preprocessed: both branches were assembled. Programs must be linked again
+  with the rebuilt toolchain.
+- Documentation: `toolchain/TOOLCHAIN_UPDATE.md` and `CLAUDE.md` said that the
+  core has no `ll`/`sc` and that musl avoids them. The core executes them, and
+  musl uses them.
 
 ### Removed
 
