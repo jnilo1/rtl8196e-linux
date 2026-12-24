@@ -10,6 +10,11 @@ point releases it carries; driver versions are those of the driver's own
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-24
+
+Linux 6.18.70 and 7.3.10, as in v1.4.1. The toolchain recipe changes
+(fingerprint `47102b79`): rebuild the toolchain, then the userland.
+
 ### Added
 
 - RX checksum observation for the Ethernet switch:
@@ -311,7 +316,8 @@ on it. Linux 6.18.66 and 7.3.7.
 - **I-MEM tools** (`kernel/imem/`) and the porting guide (`docs/PORTING.md`).
 - License GPL-2.0-only; files with an SPDX header keep theirs.
 
-[Unreleased]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.4.1...dev
+[Unreleased]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.5.0...dev
+[1.5.0]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.2.0...v1.3.0
