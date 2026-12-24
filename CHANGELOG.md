@@ -47,7 +47,8 @@ point releases it carries; driver versions are those of the driver's own
 - Toolchain: musl's atomics no longer execute `sync` for `lx4380`
   (`900-Lexra`). The RLX4181 does not have the instruction: the kernel emulates
   it, at about 1.2 µs each, and musl placed one before and one after every
-  atomic operation. A compiler barrier is enough on a single core. The recipe
+  atomic operation. A compiler barrier is enough on a single core. GCC did the
+  same around the C and C++ atomics and stops too (`970-Lexra`). The recipe
   fingerprint changes: rebuild the toolchain (`LEXRA_REBUILD=1`), then the
   userland.
 - QEMU model: patch `0009` aligns the core with a Lidl gateway. `sync` raises
