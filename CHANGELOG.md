@@ -50,6 +50,10 @@ point releases it carries; driver versions are those of the driver's own
   atomic operation. A compiler barrier is enough on a single core. The recipe
   fingerprint changes: rebuild the toolchain (`LEXRA_REBUILD=1`), then the
   userland.
+- QEMU model: patch `0009` aligns the core with a Lidl gateway. `sync` raises
+  Reserved Instruction, `sc` fails after an exception, PRId reads `0x0000cd01`,
+  and 4 TLB entries are wired instead of 8. A `tests/qemu/qemu-src` tree built
+  before must be built again in a fresh directory.
 
 ### Fixed
 
