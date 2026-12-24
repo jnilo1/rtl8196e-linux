@@ -192,7 +192,15 @@ diff -urN musl-1.2.6/src/fenv/mips/fenv.S musl-1.2.6-lexra/src/fenv/mips/fenv.S
 diff -urN musl-1.2.6/src/ldso/mips/dlsym.s musl-1.2.6-lexra/src/ldso/mips/dlsym.s
 --- a/src/ldso/mips/dlsym.s	2026-03-20 16:40:00.000000000 +0100
 +++ b/src/ldso/mips/dlsym.s	2026-04-16 22:32:28.565512432 +0200
-@@ -13,5 +13,10 @@
+@@ -1,4 +1,7 @@
+ .set noreorder
++/* $gp is computed from $25: mark the object PIC, so that the linker
++ * gives non-PIC callers a stub that loads $25 */
++.option pic2
+ .global dlsym
+ .hidden __dlsym
+ .type dlsym,@function
+@@ -13,5 +16,10 @@
  	jalr $25
  	nop
  	lw $ra, 12($sp)
@@ -241,7 +249,15 @@ diff -urN musl-1.2.6/src/setjmp/mips/setjmp.S musl-1.2.6-lexra/src/setjmp/mips/s
 diff -urN musl-1.2.6/src/signal/mips/sigsetjmp.s musl-1.2.6-lexra/src/signal/mips/sigsetjmp.s
 --- a/src/signal/mips/sigsetjmp.s	2026-03-20 16:40:00.000000000 +0100
 +++ b/src/signal/mips/sigsetjmp.s	2026-04-16 22:32:28.565512432 +0200
-@@ -15,6 +15,9 @@
+@@ -1,4 +1,7 @@
+ .set noreorder
++/* $gp is computed from $25: mark the object PIC, so that the linker
++ * gives non-PIC callers a stub that loads $25 */
++.option pic2
+ 
+ .global sigsetjmp
+ .global __sigsetjmp
+@@ -15,6 +18,9 @@
  	sw $16, 104+4+16($4)
  
  	lw $25, %call16(setjmp)($gp)
@@ -251,7 +267,7 @@ diff -urN musl-1.2.6/src/signal/mips/sigsetjmp.s musl-1.2.6-lexra/src/signal/mip
  	jalr $25
  	 move $16, $4
  
-@@ -25,9 +28,17 @@
+@@ -25,9 +31,17 @@
  
  .hidden __sigsetjmp_tail
  	lw $25, %call16(__sigsetjmp_tail)($gp)
@@ -315,7 +331,15 @@ diff -urN musl-1.2.6/src/thread/mips/__unmapself.s musl-1.2.6-lexra/src/thread/m
 diff -urN musl-1.2.6/src/unistd/mips/pipe.s musl-1.2.6-lexra/src/unistd/mips/pipe.s
 --- a/src/unistd/mips/pipe.s	2026-03-20 16:40:00.000000000 +0100
 +++ b/src/unistd/mips/pipe.s	2026-04-16 22:32:28.565512432 +0200
-@@ -11,6 +11,9 @@
+@@ -1,4 +1,7 @@
+ .set noreorder
++/* $gp is computed from $25: mark the object PIC, so that the linker
++ * gives non-PIC callers a stub that loads $25 */
++.option pic2
+ 
+ .global pipe
+ .type   pipe,@function
+@@ -11,6 +14,9 @@
  	beq $7, $0, 1f
  	nop
  	lw $25, %call16(__syscall_ret)($gp)
@@ -325,7 +349,7 @@ diff -urN musl-1.2.6/src/unistd/mips/pipe.s musl-1.2.6-lexra/src/unistd/mips/pip
  	jr $25
  	subu $4, $0, $2
  1:	sw $2, 0($4)
-@@ -18,3 +21,5 @@
+@@ -18,3 +24,5 @@
  	move $2, $0
  	jr $ra
  	nop

@@ -74,6 +74,11 @@ point releases it carries; driver versions are those of the driver's own
   program. `900-Lexra` put an `#if`/`#else` in musl's `syscall_cp.s`, which is
   not preprocessed: both branches were assembled. Programs must be linked again
   with the rebuilt toolchain.
+- Toolchain: in a static program built without PIC, `sigsetjmp()`, `dlsym()`
+  and a failing `pipe()` could crash. Their musl assembly computes `$gp` from
+  `$25`, which a direct call does not set, and the linker added no stub because
+  the objects were not marked PIC. `900-Lexra` now marks them. The defect is in
+  musl 1.2.6 itself. Programs must be linked again with the rebuilt toolchain.
 - Documentation: `toolchain/TOOLCHAIN_UPDATE.md` and `CLAUDE.md` said that the
   core has no `ll`/`sc` and that musl avoids them. The core executes them, and
   musl uses them.
