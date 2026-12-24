@@ -44,6 +44,12 @@ point releases it carries; driver versions are those of the driver's own
   help advised against `y`. A configuration that already names the option does
   not change. One made from `kernel/configs/rtl8196e.config` alone moves to `y`
   at the next `olddefconfig`, unless its `.config` says `n`.
+- Toolchain: musl's atomics no longer execute `sync` for `lx4380`
+  (`900-Lexra`). The RLX4181 does not have the instruction: the kernel emulates
+  it, at about 1.2 µs each, and musl placed one before and one after every
+  atomic operation. A compiler barrier is enough on a single core. The recipe
+  fingerprint changes: rebuild the toolchain (`LEXRA_REBUILD=1`), then the
+  userland.
 
 ### Fixed
 
@@ -55,6 +61,10 @@ point releases it carries; driver versions are those of the driver's own
 - Kernel watch: the report says that a new release of the long-term line starts
   the kernel bump workflow (it still said "informs only"), and names a single
   missing release once instead of as a range.
+
+- Documentation: `toolchain/TOOLCHAIN_UPDATE.md` and `CLAUDE.md` said that the
+  core has no `ll`/`sc` and that musl avoids them. The core executes them, and
+  musl uses them.
 
 ### Removed
 

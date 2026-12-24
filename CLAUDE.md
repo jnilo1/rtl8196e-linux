@@ -31,7 +31,7 @@ Everything in this repository is written in **English**: code, comments, documen
 ### Lexra quirks that shape the port
 
 - No hardware integer division: use the `div_u64()` family.
-- No `ll`/`sc`: `cpu_has_llsc` is 0 in `cpu-feature-overrides.h`, so the kernel's atomics fall back to sequences that disable interrupts (single core). The toolchain is patched for the same reason (GCC `970-Lexra`, musl `900-Lexra`).
+- No `sync`: the kernel emulates it, at about 1.2 µs each. `ll`/`sc` do execute, and musl uses them without `sync` (`900-Lexra`). The kernel does not use them: `cpu_has_llsc` is 0 in `cpu-feature-overrides.h`, so its atomics are sequences that disable interrupts (single core) (`toolchain/TOOLCHAIN_UPDATE.md`, "Lexra constraints").
 - `lwl`/`lwr`/`swl`/`swr` (unaligned load/store) do execute on the RLX4181, and the toolchain deliberately leaves them enabled (`toolchain/TOOLCHAIN_UPDATE.md`, "Lexra constraints").
 - No CP0 `Count` register: the clocksource is the RTL819x hardware timer (`timer-rtl819x.c`, 40 ns resolution).
 - Non-coherent write-back L1: every DMA path flushes and invalidates by hand. This is the biggest source of Ethernet corruption on this platform; `rtl8196e-eth` is the reference for any new DMA code.

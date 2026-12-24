@@ -326,9 +326,13 @@ one the original patches give.
 `-march=lx4380` describes the RLX4181 as a MIPS I core. What the Lexra patches
 must keep, whatever the versions:
 
-- **No `ll`/`sc`.** GCC's `ISA_HAS_LL_SC` stays off for `lx4380` (`970-Lexra`),
-  and musl's MIPS atomics avoid `ll`/`sc` (`900-Lexra`). The kernel side is
-  `cpu_has_llsc 0`.
+- **`ll`/`sc` run, `sync` does not.** On a Lidl gateway the core executes
+  `ll`/`sc` natively, and an exception between the two makes `sc` fail. It does
+  not have `sync`: the kernel emulates it, at about 1.2 µs each. musl's atomics
+  use `ll`/`sc`, and `900-Lexra` makes their barrier a compiler barrier, which
+  is enough on a single core. GCC's `ISA_HAS_LL_SC` stays off for `lx4380`
+  (`970-Lexra`), and the kernel keeps `cpu_has_llsc 0`: `ll`/`sc` have not been
+  tested inside it.
 - **`lwl`/`lwr`/`swl`/`swr` stay enabled.** The RLX4181 executes them natively,
   and GCC uses them for unaligned accesses such as packed structure fields.
   `970-Lexra` disables them for `lx5280` only. A 6.18 kernel built with this
