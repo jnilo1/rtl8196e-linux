@@ -337,6 +337,10 @@ must keep, whatever the versions:
   reads the old value of its register; `ll` and `sc` do not have this delay.
   Assembly under `.set noreorder` needs a `nop` or an unrelated instruction
   there. QEMU does not model it, so a test that passes there proves nothing.
+- **Assembly that derives `$gp` from `$25` is marked PIC.** musl's `sigsetjmp.s`,
+  `pipe.s` and `dlsym.s` do so, which fails when non-PIC code calls them with
+  `jal`. `.option pic2` in each file makes the linker insert a stub that loads
+  `$25`. A new musl version needs the same check: `grep -rl _gp_disp src`.
 - **`lwl`/`lwr`/`swl`/`swr` stay enabled.** The RLX4181 executes them natively,
   and GCC uses them for unaligned accesses such as packed structure fields.
   `970-Lexra` disables them for `lx5280` only. A 6.18 kernel built with this
