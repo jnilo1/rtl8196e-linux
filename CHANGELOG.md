@@ -28,6 +28,9 @@ point releases it carries; driver versions are those of the driver's own
 - `docs/CONFIGURATION.md`: every kernel option the port adds, with its default
   and its value in the reference configurations, and the run-time settings of
   the drivers.
+- `docs/ARCHITECTURE.md`: reference on the RTL8196E and its RLX4181 core. Each
+  fact says whether it was measured on a board, comes from a document or was
+  deduced; contradictions between sources and open points are listed.
 - `tests/qemu/nat`: estimates routed (NAT) throughput under QEMU on the clock of
   a cost model fitted on the Lidl gateway, by GRO mode, software flow offload,
   I-MEM policy and kind of traffic. First result: software flow offload with

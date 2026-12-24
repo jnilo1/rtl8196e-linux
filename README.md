@@ -20,7 +20,8 @@ kernel/
   configs/                 reference configuration per line
   imem/                    I-MEM placement tools (policies belong to each firmware)
   scripts/                 maintenance tools (extract_patches.sh)
-docs/                      CONFIGURATION.md: every option of the port;
+docs/                      ARCHITECTURE.md: the SoC and its core, with the evidence for each fact;
+                           CONFIGURATION.md: every option of the port;
                            PORTING.md: what carries over to a new kernel line, how to debug a port
 CHANGELOG.md               what each release changes, and what is not released yet
 tests/qemu/                QEMU Ethernet regression tests and optional I-cache replay
