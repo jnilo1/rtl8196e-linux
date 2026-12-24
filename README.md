@@ -32,7 +32,7 @@ ci/bump/                   kernel bump: move the lines to new point releases, PA
 ## Toolchain
 
 The RLX4181 is not a stock MIPS core: it is a MIPS I class core without
-`ll`/`sc`, and it has Lexra-specific instructions. It does execute the unaligned
+`sync` or 64-bit instructions, and it has Lexra-specific instructions. It does execute the unaligned
 load/store instructions (`lwl`/`lwr`/`swl`/`swr`), which the toolchain leaves
 enabled. The kernel and everything that runs on the SoC are built with
 `mips-lexra-linux-musl`, a GCC / binutils / musl toolchain patched for Lexra.

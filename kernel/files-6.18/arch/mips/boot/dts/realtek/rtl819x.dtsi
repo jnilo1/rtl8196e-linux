@@ -5,7 +5,7 @@
 	compatible = "realtek,rtl819x-soc";
 
 	/*
-	 * RTL8196E with 32 MiB DDR2
+	 * RTL8196E with 32 MiB DDR1
 	 * Physical memory: 0x00000000 - 0x01FFFFFF
 	 */
 	memory@0 {

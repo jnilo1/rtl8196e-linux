@@ -50,10 +50,10 @@
  *   $7  DW top1   (not used)
  *
  * COP0 $20 (CCTL) bit definitions used here:
- *   bit  1  Invalidate D-cache
+ *   bit  1  Invalidate I-cache
  *   bit  4  IRAM Fill  (copy SDRAM range into on-chip SRAM)
  *   bit  5  IRAM Off   (invalidate SRAM)
- *   bit  9  Invalidate I-cache
+ *   bit  9  Write back and invalidate D-cache
  *   bit 10  DMEM On    (route DW range to on-chip D-MEM)
  *   bit 11  DMEM Off   (un-route DW range without invalidating D-MEM)
  *
@@ -97,7 +97,7 @@ LEAF(_imem_dmem_init)
 	mtc0	$0, $20			/* CCTL = 0 */
 	nop
 	nop
-	li	$8, 0x00000202		/* bit 9: inv I-cache, bit 1: inv D-cache */
+	li	$8, 0x00000202		/* bit 9: wback+inv D-cache, bit 1: inv I-cache */
 	mtc0	$8, $20
 	nop
 	nop
