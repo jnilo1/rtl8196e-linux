@@ -11,5 +11,5 @@
 # lint_patches.sh read this table and nothing else.
 #
 # line	version	major
-6.18	6.18.70	6.x
-7.3	7.3.10	7.x
+6.18	6.18.71	6.x
+7.3	7.3.11	7.x
