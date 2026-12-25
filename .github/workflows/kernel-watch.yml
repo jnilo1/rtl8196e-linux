@@ -18,8 +18,11 @@ name: Kernel watch
 #
 # It changes no file. A new release of the long-term line (first row of
 # lines.tsv) also starts the kernel bump workflow (kernel-bump.yml), which
-# moves the lines and releases them when their patches still apply. Scheduled
-# workflows run from the default branch.
+# moves the lines and releases them when their patches still apply. The start
+# waits until kernel.org's sha256sums.asc names the tarballs. A bump that fails
+# in its prepare job is started again at the next check, three times in all;
+# then, or when a tarball is still not listed after a day, an issue labelled
+# kernel-bump says so. Scheduled workflows run from the default branch.
 
 on:
   schedule:
@@ -54,7 +57,19 @@ jobs:
           number=$(gh issue list --label "$LABEL" --state open --limit 1 --json number --jq '.[0].number // empty')
           : > "$RUNNER_TEMP/previous.md"
           if [ -n "$number" ]; then gh issue view "$number" --json body --jq .body > "$RUNNER_TEMP/previous.md"; fi
+          # The latest dispatched bump: did its prepare job succeed?
+          bumps=repos/$GITHUB_REPOSITORY/actions
+          run=$(gh api "$bumps/workflows/kernel-bump.yml/runs?event=workflow_dispatch&per_page=1" \
+            --jq '.workflow_runs[0].id // empty')
+          echo null > "$RUNNER_TEMP/last-bump.json"
+          if [ -n "$run" ]; then
+            prepare=$(gh api "$bumps/runs/$run/jobs" \
+              --jq '.jobs[] | select(.name == "try the patches on the new releases") | .conclusion // empty')
+            gh api "$bumps/runs/$run" | jq --arg prepare "$prepare" \
+              '{status, prepare: $prepare, url: .html_url}' > "$RUNNER_TEMP/last-bump.json"
+          fi
           python3 ci/watch/kernel_watch.py check --previous "$RUNNER_TEMP/previous.md" \
+            --last-bump "$RUNNER_TEMP/last-bump.json" \
             --out-json "$RUNNER_TEMP/state.json"
           state=$RUNNER_TEMP/state.json
           {
@@ -62,12 +77,36 @@ jobs:
             echo "refresh=$(jq -r .refresh "$state")"
             echo "notify=$(jq -r .notify "$state")"
             echo "behind=$(jq -r '.behind | join(" ")' "$state")"
-            echo "bump=$(jq -r .bump "$state")"
+            echo "bump=$(jq -r .bump.start "$state")"
+            echo "problem=$(jq -r '.bump.problem != null' "$state")"
           } >> "$GITHUB_OUTPUT"
 
       - name: Start the kernel bump
         if: steps.check.outputs.bump == 'true'
         run: gh workflow run kernel-bump.yml --ref main
+
+      - name: Report a bump that cannot start
+        if: steps.check.outputs.problem == 'true'
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          title="Kernel bump: $(jq -r '.lines[0] | "\(.line) → \(.latest)"' "$RUNNER_TEMP/state.json") did not run"
+          gh label create kernel-bump --color d93f0b --force --description "Kernel bump the CI could not finish" >/dev/null
+          { echo "@$OWNER"; jq -r .bump.problem "$RUNNER_TEMP/state.json"; } > "$RUNNER_TEMP/problem.md"
+          gh issue create --title "$title" --label kernel-bump --body-file "$RUNNER_TEMP/problem.md"
+
+      # Before the report, whose builds can fail: a start must be counted.
+      - name: Record the bump state in the report issue
+        if: steps.check.outputs.issue != ''
+        env:
+          ISSUE: ${{ steps.check.outputs.issue }}
+        run: |
+          set -euo pipefail
+          python3 ci/watch/kernel_watch.py save --state "$RUNNER_TEMP/state.json" \
+            --previous "$RUNNER_TEMP/previous.md" --out-md "$RUNNER_TEMP/saved.md"
+          cmp -s "$RUNNER_TEMP/previous.md" "$RUNNER_TEMP/saved.md" ||
+            gh issue edit "$ISSUE" --body-file "$RUNNER_TEMP/saved.md" >/dev/null
 
       - name: List the files the reference build of each line behind compiles
         if: steps.check.outputs.refresh == 'true' && steps.check.outputs.behind != ''

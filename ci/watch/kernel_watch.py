@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Kernel watch: new kernel.org point releases of the lines in kernel/lines.tsv.
 
-    kernel_watch.py check  --previous <issue body> --out-json <state.json>
+    kernel_watch.py check  --previous <issue body> [--last-bump <run.json>]
+                           --out-json <state.json>
+    kernel_watch.py save   --state <state.json> --previous <issue body> --out-md <body.md>
     kernel_watch.py report --state <state.json> --deps-dir <dir> --vulns <vulns.git>
                            --out-md <report.md>
 
@@ -13,9 +15,19 @@ when a latest version or an end of life appears that the previous report (the
 hidden state at the end of the issue body) did not name: that is the event
 that mails the maintainer. "refresh" is also set when the pinned versions
 changed (a bump landed): the report is rewritten, silently. "behind" lists the
-lines pinned below kernel.org. "bump" is set when the new release is one of the
-long-term line (first row of lines.tsv): the workflow then starts the kernel
-bump workflow.
+lines pinned below kernel.org.
+
+"bump" says what to do about the kernel bump workflow while the long-term line
+(first row of lines.tsv) is behind. "start": start it. A release is announced
+in releases.json before its tarball enters sha256sums.asc, and the bump
+refuses a tarball it cannot verify, so the start waits for every line behind
+to be listed; after WAIT_HOURS the long-term line goes without the others. A
+bump whose prepare job (--last-bump) did not succeed is started again at the
+next check, MAX_TRIES times in all. A bump that got past prepare is not: it
+published, or left a pull request or an issue. "problem": the text of the
+issue to open, once per release, when the tries are used up or the tarball is
+still not listed after WAIT_HOURS. "state" is what the next check needs, kept
+in the hidden state; save writes it there without redoing the report.
 
 report: for every line behind, the release dates of the missing versions
 (kernel.org tarball index), then the CVE records of the kernel CNA (vulns.git,
@@ -36,6 +48,10 @@ ROOT = Path(__file__).resolve().parents[2]
 NETWORK = ("net/", "drivers/net/", "include/net/", "include/linux/netdevice.h",
            "include/linux/skbuff.h", "include/uapi/linux/if_")
 STATE_MARK = "kernel-watch-state"
+STATE_RE = re.compile(r"<!-- " + STATE_MARK + r" (\{.*?\}) -->", re.S)
+MIRROR = "https://cdn.kernel.org/pub/linux/kernel"
+WAIT_HOURS = 24
+MAX_TRIES = 3
 
 
 def fetch(url):
@@ -61,8 +77,52 @@ def read_lines(path):
 def previous_state(path):
     if not path or not Path(path).is_file():
         return {}
-    m = re.search(r"<!-- " + STATE_MARK + r" (\{.*?\}) -->", Path(path).read_text(), re.S)
+    m = STATE_RE.search(Path(path).read_text())
     return json.loads(m.group(1)) if m else {}
+
+
+def listed(version, major):
+    """Whether kernel.org's sha256sums.asc names the tarball of this version."""
+    sums = fetch(f"{MIRROR}/v{major}/sha256sums.asc")
+    return bool(re.search(r"^[0-9a-f]{64}\s+linux-" + re.escape(version) + r"\.tar\.xz$", sums, re.M))
+
+
+def decide_bump(lines, previous, last, now):
+    """What to do about the kernel bump workflow: {"start", "problem", "state"}.
+
+    lines: check's rows, "listed" set on those behind. previous: the "state"
+    this returned at the last check, or None. last: the latest dispatched bump
+    run ({"status", "prepare", "url"}), or None.
+    """
+    lead = lines[0] if lines else None
+    if not lead or not lead["behind"]:
+        return {"start": False, "problem": None, "state": None}
+    version = lead["latest"]
+    state = dict(previous or {})
+    if state.get("version") != version:
+        state = {"version": version, "since": now.isoformat(timespec="seconds"),
+                 "tries": 0, "reported": False}
+    overdue = now - dt.datetime.fromisoformat(state["since"]) >= dt.timedelta(hours=WAIT_HOURS)
+    missing = [l["latest"] for l in lines if l["behind"] and not l["eol"] and not l["listed"]]
+    last = last or {}
+    start, problem = False, None
+    if state["tries"] and (last.get("status") != "completed" or last.get("prepare") == "success"):
+        pass    # still running, or past prepare
+    elif state["tries"] >= MAX_TRIES:
+        problem = (f"The kernel bump to {version} stopped before trying the patches, {MAX_TRIES} times. "
+                   f"Last run: {last.get('url')}. The watch does not start it again for this release.")
+    elif not lead["listed"]:
+        if overdue:
+            problem = (f"kernel.org announced {version} more than {WAIT_HOURS} hours ago, but its "
+                       f"sha256sums.asc still does not name linux-{version}.tar.xz. The watch starts "
+                       "the kernel bump once it does.")
+    elif not missing or overdue:
+        start = True
+        state["tries"] += 1
+    if problem and state["reported"]:
+        problem = None
+    state["reported"] = state["reported"] or bool(problem)
+    return {"start": start, "problem": problem, "missing": missing, "state": state}
 
 
 def check(args):
@@ -77,15 +137,16 @@ def check(args):
         latest = rel["version"] if rel else row["pinned"]
         eol = rel is None or bool(rel.get("iseol"))
         behind = max(point(latest) - point(row["pinned"]), 0)
-        lines.append({**row, "latest": latest, "eol": eol, "behind": behind})
+        lines.append({**row, "latest": latest, "eol": eol, "behind": behind,
+                      "listed": bool(behind) and listed(latest, row["major"])})
         if behind and seen.get(line) != latest:
             new.append(f"{line}: {latest} released (pinned {row['pinned']})")
         if eol and line not in seen_eol:
             new.append(f"{line}: the series is end of life or no longer listed by kernel.org")
     pinned = {l["line"]: l["pinned"] for l in lines}
-    # The long-term line (first row) drives a release: a new release of it
-    # starts the kernel bump workflow.
-    bump = bool(lines) and lines[0]["behind"] and seen.get(lines[0]["line"]) != lines[0]["latest"]
+    # The long-term line (first row) drives a release.
+    last = json.loads(Path(args.last_bump).read_text() or "null") if args.last_bump else None
+    bump = decide_bump(lines, prev.get("bump"), last, dt.datetime.now(dt.timezone.utc))
     state = {"date": dt.datetime.now(dt.timezone.utc).date().isoformat(), "lines": lines,
              "behind": [l["line"] for l in lines if l["behind"]], "new": new,
              "notify": bool(new), "bump": bump, "refresh": bool(new) or prev.get("pinned") != pinned,
@@ -94,6 +155,21 @@ def check(args):
     print(state["title"])
     for n in new:
         print("  new:", n)
+    if bump["state"]:
+        print("  bump:", "start" if bump["start"] else "no start", json.dumps(bump["state"]),
+              *(["not in sha256sums.asc: " + ", ".join(bump["missing"])] if bump["missing"] else []))
+
+
+def save(args):
+    """The previous issue body, with only the bump state replaced."""
+    state = json.loads(Path(args.state).read_text())
+    text = Path(args.previous).read_text()
+    hidden = {**previous_state(args.previous), "bump": state["bump"]["state"]}
+    mark = f"<!-- {STATE_MARK} {json.dumps(hidden)} -->"
+    text, n = STATE_RE.subn(lambda m: mark, text)
+    if n != 1:
+        sys.exit(f"kernel_watch.py: {n} hidden states in the issue body, expected 1")
+    Path(args.out_md).write_text(text)
 
 
 def title(lines):
@@ -181,7 +257,8 @@ def report(args):
             sections.append("")
     hidden = {"latest": {l["line"]: l["latest"] for l in state["lines"]},
               "pinned": {l["line"]: l["pinned"] for l in state["lines"]},
-              "eol": [l["line"] for l in state["lines"] if l["eol"]]}
+              "eol": [l["line"] for l in state["lines"] if l["eol"]],
+              "bump": state["bump"]["state"]}
     md += [""] + sections + [
         "Compiled files: the reference configuration (`kernel/configs/reference-<line>.config`, "
         "board lidl) built at the pinned version, listed by `ci/watch/kernel_deps.py`. "
@@ -197,14 +274,19 @@ def main():
     c = sub.add_parser("check")
     c.add_argument("--lines", default=ROOT / "kernel/lines.tsv", type=Path)
     c.add_argument("--previous", help="previous issue body (its hidden state)")
+    c.add_argument("--last-bump", help="latest dispatched bump run: JSON with status, prepare, url")
     c.add_argument("--out-json", required=True)
+    s = sub.add_parser("save")
+    s.add_argument("--state", required=True, help="check's JSON")
+    s.add_argument("--previous", required=True, help="previous issue body")
+    s.add_argument("--out-md", required=True)
     r = sub.add_parser("report")
     r.add_argument("--state", required=True, help="check's JSON; updated with the CVE counts")
     r.add_argument("--deps-dir", required=True, type=Path)
     r.add_argument("--vulns", required=True, type=Path)
     r.add_argument("--out-md", required=True)
     args = ap.parse_args()
-    (check if args.cmd == "check" else report)(args)
+    {"check": check, "save": save, "report": report}[args.cmd](args)
 
 
 if __name__ == "__main__":

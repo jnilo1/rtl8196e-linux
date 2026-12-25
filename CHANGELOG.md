@@ -10,6 +10,16 @@ point releases it carries; driver versions are those of the driver's own
 
 ## [Unreleased]
 
+### Fixed
+
+- Kernel watch: a kernel bump that failed before trying the patches was never
+  started again for that release, and only a red workflow run showed it. The
+  watch now starts the bump once kernel.org's `sha256sums.asc` names the
+  tarballs, starts it again when its first job fails (three tries in all), and
+  opens an issue when that is not enough. The bump leaves out a line whose
+  tarball is not listed yet, instead of failing, unless it is the long-term
+  line.
+
 ## [1.5.0] - 2026-12-24
 
 Linux 6.18.70 and 7.3.10, as in v1.4.1. The toolchain recipe changes
