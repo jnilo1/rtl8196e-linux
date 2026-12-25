@@ -140,7 +140,12 @@ The report is a single issue labelled `kernel-watch`, rewritten in place. A
 comment mentioning the owner, which GitHub mails, is posted only for a new
 release or an end of life; a bump that catches up rewrites the report without
 one. The watch changes no file. A new release of the long-term line (the first
-row of `lines.tsv`) also starts the kernel bump below.
+row of `lines.tsv`) also starts the kernel bump below, once kernel.org's
+`sha256sums.asc` names the tarballs: they are announced before they are listed
+there. If the bump fails before it has tried the patches, the next check starts
+it again, three times in all. When the tries are used up, or a tarball is still
+not listed after a day, the watch opens an issue labelled `kernel-bump`.
+`python3 ci/watch/test_kernel_watch.py` tests these rules offline.
 
 ## Kernel bump
 

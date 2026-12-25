@@ -89,12 +89,18 @@ def point(version):
     return int(version.rsplit(".", 1)[1])
 
 
+def tarball_sum(version, major):
+    """The sha256 of linux-<version>.tar.xz in kernel.org's sha256sums.asc, or None."""
+    sums = fetch_url(f"{MIRROR}/v{major}/sha256sums.asc").decode()
+    m = re.search(r"^([0-9a-f]{64})\s+linux-" + re.escape(version) + r"\.tar\.xz$", sums, re.M)
+    return m.group(1) if m else None
+
+
 def tarball(version, major):
     """kernel/linux-<version>.tar.xz, downloaded if needed, checked against sha256sums.asc."""
     name = f"linux-{version}.tar.xz"
-    sums = fetch_url(f"{MIRROR}/v{major}/sha256sums.asc").decode()
-    m = re.search(r"^([0-9a-f]{64})\s+" + re.escape(name) + r"$", sums, re.M)
-    if not m:
+    expected = tarball_sum(version, major)
+    if not expected:
         sys.exit(f"kernel_bump.py: {name} is not listed in {MIRROR}/v{major}/sha256sums.asc")
     path = KERNEL / name
     for attempt in range(2):
@@ -103,7 +109,7 @@ def tarball(version, major):
             with path.open("rb") as f:
                 for chunk in iter(lambda: f.read(1 << 20), b""):
                     h.update(chunk)
-            if h.hexdigest() == m.group(1):
+            if h.hexdigest() == expected:
                 return path
             path.unlink()
         if attempt == 0:
@@ -206,13 +212,15 @@ def plan(args):
     for i, row in enumerate(read_lines()):
         rel = next((r for r in releases if r["version"].startswith(row["line"] + ".")), None)
         latest = rel["version"] if rel else row["version"]
+        behind = point(latest) > point(row["version"])
         lines.append({**row, "latest": latest, "long_term": i == 0,
-                      "eol": rel is None or bool(rel.get("iseol")),
-                      "behind": point(latest) > point(row["version"])})
+                      "eol": rel is None or bool(rel.get("iseol")), "behind": behind,
+                      "listed": behind and tarball_sum(latest, row["major"]) is not None})
     Path(args.out_json).write_text(json.dumps(lines, indent=2) + "\n")
     for l in lines:
         print(f"{l['line']}: {l['version']} pinned, {l['latest']} on kernel.org"
-              + (" (behind)" if l["behind"] else "") + (" (end of life)" if l["eol"] else ""))
+              + (" (behind)" if l["behind"] else "")
+              + (" (not in sha256sums.asc yet)" if l["behind"] and not l["listed"] else "") + (" (end of life)" if l["eol"] else ""))
 
 
 def fetch(args):

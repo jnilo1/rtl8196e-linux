@@ -28,6 +28,9 @@
 #
 # A rejected line, and a line left out of an auto bump, gets an issue
 # (label kernel-bump). A rejected long-term line stops the bump: "none".
+# A new release that kernel.org's sha256sums.asc does not name yet cannot be
+# verified: another line stays where it is, the long-term line fails the job,
+# and the kernel watch starts the bump again (ci/watch/kernel_watch.py).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -130,7 +133,7 @@ fi
 take "$long" "$work/$long.json"
 long_class=$(jq -r .class "$work/$long.json")
 
-for line in $(jq -r '.[1:][] | select(.behind and (.eol | not)) | .line' "$work/plan.json"); do
+for line in $(jq -r '.[1:][] | select(.behind and .listed and (.eol | not)) | .line' "$work/plan.json"); do
     to_l=$(jq -r --arg l "$line" '.[] | select(.line == $l) | .latest' "$work/plan.json")
     python3 "$tool" refresh --line "$line" --version "$to_l" --out-json "$work/$line.json"
     cls=$(jq -r .class "$work/$line.json")

@@ -17,8 +17,9 @@ name: Kernel bump
 #            patches rewritten     -> pull request to main (draft for fuzz)
 #            checks red            -> issue, nothing published
 #
-# Started by the kernel watch when the long-term line has a new release, or by
-# hand (both use workflow_dispatch). A push to main that only moves kernel
+# Started by the kernel watch when the long-term line has a new release that
+# kernel.org's sha256sums.asc names, and again when prepare failed; or by hand
+# (both use workflow_dispatch). A push to main that only moves kernel
 # point releases (a merged bump pull request) runs it too: it then tags and
 # releases that commit. Any other release is tagged by the maintainer.
 
@@ -38,7 +39,7 @@ concurrency:
 
 jobs:
   prepare:
-    name: try the patches on the new releases
+    name: try the patches on the new releases    # kernel-watch.yml looks this name up
     if: github.repository == 'jnilo1/rtl8196e-linux'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
