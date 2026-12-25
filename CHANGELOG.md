@@ -20,6 +20,15 @@ point releases it carries; driver versions are those of the driver's own
   tarball is not listed yet, instead of failing, unless it is the long-term
   line.
 
+## [1.5.1] - 2026-12-25
+
+Linux 6.18.71 and 7.3.11.
+
+### Changed
+
+- The 6.18 line moves from 6.18.70 to 6.18.71. Its 53 patches apply unchanged, with no offset and no fuzz.
+- The 7.3 line moves from 7.3.10 to 7.3.11. Its 53 patches apply unchanged, with no offset and no fuzz.
+
 ## [1.5.0] - 2026-12-24
 
 Linux 6.18.70 and 7.3.10, as in v1.4.1. The toolchain recipe changes
@@ -326,7 +335,8 @@ on it. Linux 6.18.66 and 7.3.7.
 - **I-MEM tools** (`kernel/imem/`) and the porting guide (`docs/PORTING.md`).
 - License GPL-2.0-only; files with an SPDX header keep theirs.
 
-[Unreleased]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.5.0...dev
+[Unreleased]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.5.1...dev
+[1.5.1]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/jnilo1/rtl8196e-linux/compare/v1.3.0...v1.4.0
