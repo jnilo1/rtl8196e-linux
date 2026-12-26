@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Last updated** | 2026-12-16 |
-| **Driver version** | 1.3 |
+| **Last updated** | 2026-12-26 |
+| **Driver version** | 1.4 |
 
 Architecture companion to [`AUDIT.md`](AUDIT.md). Explains what the RTL8196E
 interrupt controller actually is, how the driver maps it onto the Linux
@@ -51,12 +51,11 @@ by an 8 h OTBR soak at 460 800 baud with zero overruns.
 2. **One chained handler for all parents.** `intc_of_init()` walks the DT
    `interrupts` list (`<2>, <3>, <4>` = cascade, switch, uart1) with
    `irq_of_parse_and_map()` and installs the same
-   `realtek_soc_irq_handler` on each. The handler reads `GIMR & GISR` and
-   dispatches every pending bit (`__ffs` order, lowest first), so whichever
-   IP fires first drains all ready sources; the sibling IP then takes the
-   documented spurious path (`pending == 0`, enter/exit only). Whether the
-   handler is resident in I-MEM is decided by the firmware's I-MEM policy;
-   without one it runs from normal kernel text.
+   `realtek_soc_irq_handler` on each. The handler reads `GIMR & GISR`, excludes
+   TC0 and dispatches the remaining pending bits in `__ffs` order, lowest
+   first. Whichever IP fires first drains all ready cascaded sources. The
+   sibling IP then takes the spurious path (`pending == 0`, enter/exit only).
+   The firmware's I-MEM policy decides whether the handler resides in I-MEM.
 3. **Legacy irqdomain**, 32 hwirqs at fixed virq base 16
    (`irq_domain_create_legacy`), `xlate_onecell`. `intc_map()` caches the
    virqs of the three hot sources (12/13/15) for the handler's `switch`;
@@ -85,9 +84,10 @@ IRR1 + GIMR — there is no bypass (verified against the bootloader:
 `timer_init()` in `31-Bootloader/boot/timer.c` routes TC0 via IRR1 and
 arms GIMR bit 8 through `request_IRQ()` in `boot/irq.c`). Hence the
 unconditional `GIMR = BIT(8)` at init; clearing
-it hangs the kernel at clocksource init. No chained handler is installed on
-IP7, so there is no double dispatch; GISR bit 8 clears when the timer
-driver W1Cs its own `TC_IR`. Full analysis: AUDIT IRQ-002 (rejected).
+it hangs the kernel at clocksource init. IP7 goes to the timer driver, which
+clears GISR bit 8 by acknowledging its own `TC_IR`. Cascaded handlers exclude
+bit 8 even if it is pending in GISR. Dispatching it to the unrequested child
+IRQ would mask bit 8 in GIMR and stop clockevents. See AUDIT IRQ-011.
 
 ## 5. Dependencies
 
@@ -112,8 +112,7 @@ DT node: `intc@3000`, compatible `realtek,rtl819x-intc`,
 4. **The chained handler never W1Cs GISR** — ack belongs to `.irq_ack` via
    the level flow (IRQ-004); a parent-side ack would be a redundant MMIO
    write per interrupt.
-5. **`pending = GIMR & GISR`**, never GISR alone — masked sources must not
-   be dispatched.
+5. Dispatch only `GIMR & GISR & ~BIT(8)` in the cascade. Leave TC0 to IP7.
 6. **The handler's I-MEM residency belongs to the firmware's policy** — the
    platform places nothing in I-MEM by itself; a firmware's
    `<kernel>.tsv` policy decides what is resident. Change residency by a
