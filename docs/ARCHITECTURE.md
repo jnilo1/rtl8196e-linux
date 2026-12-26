@@ -7,7 +7,7 @@ Other files go further on their subject: [PORTING.md](PORTING.md) (what a new
 kernel line must keep), [TOOLCHAIN_UPDATE.md](../toolchain/TOOLCHAIN_UPDATE.md),
 "Lexra constraints", and the `DESIGN.md` of each driver.
 
-**State of knowledge: 2026-12-24.** The sources disagree with each other in
+**State of knowledge: 2026-12-26.** The sources disagree with each other in
 several places. Those are listed in [Contradictions](#contradictions-between-sources);
 what nobody has settled is in [Open points](#open-points).
 
@@ -85,12 +85,20 @@ Consequences:
 - Every `sync` in user space is a trap. The toolchain's musl and GCC
   leave it out of their atomics; a program built with a recipe older than that
   change still pays for it.
-- The documented divider is iterative, about 19 cycles [Lexra]; not timed here.
+- The divider is iterative: `mflo` waits 19 cycles after `divu`, and 3 after
+  `mult` [board].
 
 ### Pipeline
 
-Seven stages, single issue; branches predicted taken, so a branch *not* taken
-costs two cycles [Lexra].
+Seven stages, single issue [Lexra]. Branches are predicted taken [Lexra]. Cycles
+lost, on top of the one each instruction takes [board]:
+
+| Case | Cycles |
+|---|---|
+| branch not taken | 2 |
+| `jr` | 2 |
+| loaded register used two instructions after the load | 1 |
+| load of the word just stored | 2 |
 
 **A load has a delay slot**: the instruction right after a `lw` still reads the
 old value of the register [board]. `ll` and `sc` do not have this delay [board].
@@ -112,7 +120,7 @@ Those the port or the manual gives a role to. R3000 layout unless noted.
 |---|---|---|
 | `$0` Index, `$1` Random, `$2` EntryLo, `$10` EntryHi | R3000-style TLB | [kernel] |
 | `$4` Context, `$8` BadVAddr, `$14` EPC | as on R3000 | [kernel] |
-| `$6` Wired | read-only, fixed by the hardware; see [TLB](#tlb) | [Lexra] |
+| `$6` Wired | reads 4 [board]; read-only, fixed by the hardware [Lexra]; see [TLB](#tlb) | [board], [Lexra] |
 | `$12` Status, `$13` Cause | R3000 interrupt stack (`rfe`); Status bit 31 (CU3) opens COP3 | [board] |
 | `$15` PRId | see above | [board] |
 | `$16` Config | reads zero: no cache geometry to be had from it | [board] |
@@ -168,19 +176,34 @@ choice.
 | Size | 16 KiB | 8 KiB | [Realtek] |
 | Ways × way size | 2 × 8 KiB (512 sets) | 2 × 4 KiB (256 sets) | [board] |
 | Line | 16 bytes | 16 bytes | [SDK]; fits the measurements |
-| Cost of a conflict miss | about 200 ns | about 190 ns | [board] |
+| Line load, SDRAM row open | 146 ns | 135 ns | [board] |
+| Line load that opens a row | about 62 ns more | about 62 ns more | [board] |
 | Replacement | – | LRU or FIFO, not told apart | [board] |
 
 Both geometries come from timing in KSEG0. The D-cache was measured by two
-separate probes that agree. The miss costs are those of synthetic chains, not
-the latency of an isolated miss.
+separate probes that agree. The line loads were timed from user space, on
+2026-12-26; the conflict misses of the geometry probes, about 200 and 190 ns,
+open a row each time and agree with them.
 
-- Physically indexed and tagged [Lexra], so no aliasing to handle.
+- Physically indexed and tagged [Lexra], so no aliasing to handle. The indexing
+  of the I-cache was confirmed [board].
 - **No snooping.** Every DMA path writes back and invalidates by hand
   (`ARCH_DMA_MINALIGN` is 16).
-- A store that misses does not allocate a line [Lexra]; not checked here.
+- **A store that misses does not allocate a line** [board]: the word goes to
+  memory and the cache stays as it was. A copy therefore leaves its destination
+  out of the cache.
+- A store that hits stays in the line, and memory keeps the old value until a
+  write-back [board].
+- An uncached (KSEG1) load of a line that is dirty in the D-cache returns the new
+  value, and writes the line back [board]. This is one probe, on one line: DMA
+  code still writes back by hand.
 - A read may overtake buffered writes, except in the same line, or when the
   read is uncached or an uncached write is pending [Lexra].
+
+SDRAM behind the caches, on the Lidl board: rows of 1 KiB, one open in each of four
+banks of 8 MiB; a write closes the row for the next read; about seven writes wait in
+a buffer. An uncached load takes 121 ns, 188 in another row [board]. The full
+list of costs is in [tests/qemu/nat/README.md](../tests/qemu/nat/README.md), "Costs".
 
 Operations [kernel]:
 
@@ -198,8 +221,8 @@ then as 1.
 | 0 | invalidate D-cache, **losing dirty lines** | [Lexra], [SDK] |
 | 1 | invalidate I-cache | [Lexra], [SDK] |
 | 3:2 | I-cache locking | [Lexra] |
-| 4 / 5 | fill I-MEM / turn it off | [Lexra], [kernel] |
-| 6 | "I-MEM on" | [SDK] only; not used here |
+| 4 / 5 | fill I-MEM and turn it on / turn it off | [Lexra], [board] |
+| 6 | "I-MEM on" in the SDK; **does nothing** after bit 5 | [SDK], [board] |
 | 8 | write back D-cache | [Lexra], [kernel] |
 | 9 | write back and invalidate D-cache | [Lexra], [kernel] |
 | 10 / 11 | D-MEM on / off | [Lexra], [board] |
@@ -219,10 +242,37 @@ window, by physical address:
 `$2`, `$3`, `$6` and `$7` are for a second bank that this chip does not have
 [SDK].
 
-Established for D-MEM on the board:
+What each access reaches when its address is in the window [board]:
 
-- Stores through **KSEG1** into the window go to D-MEM and never reach DRAM:
-  uncached does not mean "bypasses D-MEM".
+| Access | I-MEM window | D-MEM window |
+|---|---|---|
+| Fetch through KSEG0 | **I-MEM** | DRAM |
+| Fetch through KSEG1 | DRAM | DRAM |
+| Load or store through KSEG0 | DRAM | **D-MEM** |
+| Load or store through KSEG1 | DRAM | **D-MEM** |
+
+So uncached means "bypasses I-MEM" but not "bypasses D-MEM": a store through
+KSEG1 into the D-MEM window never reaches DRAM.
+
+Both windows [board]:
+
+- The top register ends the window. Base and top keep no bit below 1 KiB, so a
+  window ends on a multiple of 1 KiB.
+- A new base takes effect at once, without a new `CCTL` edge. The on-chip content
+  stays and is then seen at the new place.
+
+I-MEM [board]:
+
+- The copy is taken once, at the fill. Code written to DRAM later does not run
+  until the next fill: code patched at run time must stay out of the window.
+- A fill copies no more than the window: what lies above the top register keeps
+  its former content.
+- **A fill reads DRAM, not the D-cache.** Write the D-cache back first, as
+  `imem.S` does, or it copies stale code.
+- The fill starts on the 0 to 1 edge only; a bit held at 1 does nothing more.
+
+D-MEM [board]:
+
 - 8-, 16- and 32-bit accesses work. The DRAM just outside the window is untouched.
 - Turning D-MEM off keeps its contents; the staged copy depends on that.
 - Against data already in the D-cache it gains nothing up to 4 KiB, and about
@@ -231,10 +281,16 @@ Established for D-MEM on the board:
 
 Rules that follow:
 
-- **Never put a DMA buffer or descriptor under either window.** On the LX4380
-  D-MEM is never visible on the system bus [Lexra]; on this chip it was not
-  tested, and there is no reason to expect better.
-- Keep the two windows apart. A kernel that overlapped them hung.
+- **Never put a DMA buffer or descriptor under either window.** The DMA of the switch
+  reads and writes the DRAM behind it, never the on-chip memory [board], as on the
+  LX4380 for D-MEM [Lexra]. The CPU and the switch would see two different copies.
+- Keep the two windows apart. Where they overlap, fetches read I-MEM, loads and
+  stores D-MEM, and a fill copies the DRAM behind D-MEM, not what D-MEM holds
+  [board]. The overlap itself hangs nothing; a kernel that overlapped them once hung,
+  for a reason not established.
+- Align the base to the size of the memory. The register accepts a multiple of
+  1 KiB, but the window then serves nothing [board]: tried 1 and 4 KiB off for I-MEM,
+  4 KiB off for D-MEM.
 - The contents after reset are undefined.
 
 I-MEM placement is a firmware policy: [kernel/imem/README.md](../kernel/imem/README.md).
@@ -242,11 +298,8 @@ I-MEM placement is a firmware policy: [kernel/imem/README.md](../kernel/imem/REA
 ### TLB
 
 - 32 entries: load latency is flat up to 27 pages and climbs from 28 [board].
-- **Probably 4 wired entries** [inferred]. The LX4380 fixes `Wired` at 4 for a
-  32-entry TLB and `tlbwr` skips those [Lexra], and 32 − 4 = 28 is where the
-  board climbs. The QEMU model, when it was built with 8, climbed at 24; it now
-  has 4 as well, which is this inference and not a second proof. The register
-  itself has not been read.
+- **4 wired entries**: `Wired` reads 4 [board], and `tlbwr` replaces the other 28,
+  which is where the latency climbs. The LX4380 data sheet says the same [Lexra].
 - EntryHi and EntryLo have the R3000 layout: 6-bit ASID at bits 11:6 [kernel].
 - After a TLB write, wait 5 cycles before fetching and 3 before a load or store
   through the entry [Lexra].
@@ -431,7 +484,7 @@ flag is a word left in high memory across the reset.
 
 | Subject | One says | Another says | Believe |
 |---|---|---|---|
-| `CCTL` bits 7:6 | `lxregs.h`: I-cache lock, and also IROM on/off | Lexra: lock is 3:2; SDK: bit 6 is I-MEM on | neither is used; do not start from `lxregs.h` |
+| `CCTL` bits 7:6 | `lxregs.h`: I-cache lock, and also IROM on/off | Lexra: lock is 3:2; SDK: bit 6 is I-MEM on | the board: bit 6 does nothing. Bit 7 was not tried; do not start from `lxregs.h` |
 | DRAM clock on Lidl | boot loader comment: 193 MHz timings | strap field: 156.25 MHz | open |
 | SPI clock | driver: LX bus / divider, 25 MHz | datasheet: DRAM clock / divider, so 19.5 MHz at 156.25 | open |
 | Buffer runout bit | one SDK header: 16 | another, and the enable bit: 11 | open |
@@ -444,28 +497,26 @@ corrected there and not listed.
 
 | Point | What would settle it |
 |---|---|
-| Number of wired TLB entries | read CP0 `$6` from a test kernel |
 | LOPI priority | route two pending sources to two lines, unmask both at once |
-| Does the D-MEM window obey its top register; does moving the base take effect without a new `CCTL` edge | write through the window with a short top, then with a moved base |
-| Does D-MEM serve instruction fetches; do loads see I-MEM | run code from a D-MEM window; load from an I-MEM window. The LX4380 manual describes neither |
-| Are I-MEM and D-MEM invisible to DMA here | a DMA into a window of a disposable buffer |
 | Buffer runout bit | hold back buffer descriptors in the driver and read the status |
 | Reset cause | one cold start: read the `BOOTSTRAP` line, bit 23 |
 | Whether, and why, the board sometimes starts near 380 MHz | cold starts with and without the serial adapter, `BOOTSTRAP` line each time |
 | DRAM and SPI clocks | a scope on the flash clock pin: 25 MHz or 19.5 MHz |
-| Store miss: does it allocate a line | a variant of `dcache_probe.c` with stores |
 | `ll`/`sc` in the kernel and against DMA | a dedicated probe; until then keep `cpu_has_llsc` 0 |
 | Anything on the Sengled board | the same probes there |
 
-Most of these need a test kernel, hence a board with a serial console or someone
-beside it.
+Most of these need a test kernel or a bare-metal program, hence a board with a
+serial console or someone beside it.
 
 ## Sources
 
 - **Board**: instructions, TLB timing, `PRId`, reset cause and load delay
   (2026-12-24, user-space probes); I-cache geometry and
   CP0 `Config` (2026-08-08); D-MEM integrity and latency, D-cache geometry
-  (2026-08-09); D-cache geometry again (2026-12-20). The cache probes are
+  (2026-08-09); D-cache geometry again (2026-12-20); `Wired`, the I-MEM and D-MEM
+  windows, what DMA sees of them and the D-cache on stores (2026-12-26, two
+  bare-metal programs run from RAM); pipeline, cache and SDRAM costs (2026-12-26, user-space
+  probes, `tests/qemu/nat/README.md`). The cache probes are
   `icache_probe.c` and `dcache_probe.c` in `arch/mips/realtek/`; the D-MEM probe
   was not carried over to this repository. The `Config` value was copied by hand
   from the session, not captured to a file.
