@@ -17,8 +17,7 @@ point releases it carries; driver versions are those of the driver's own
   gateway kernels. On thirteen others, the RMS error of UDP RX goes from 22 to 4 %;
   UDP TX stays at 3 %. TCP TX is predicted lower than before, about a quarter under
   the board. Predictions made with the former `costs.json` do not compare with new ones.
-- `calibrate.py --fit` no longer moves the costs measured on a board; `WIRE_ACK`
-  sets how many segments the TCP peer acknowledges at once (default 2, as before).
+- `calibrate.py --fit` no longer moves the costs measured on a board.
 
 ### Fixed
 

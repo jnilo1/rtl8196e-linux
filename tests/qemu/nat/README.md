@@ -44,7 +44,7 @@ tests/qemu/nat/calibrate.py VMLINUX DTB IPERF3            # --fit to fit costs.j
 Use the iperf3 the board ran, not another build of the same version: one built
 before toolchain `47102b79` contains `sync`, which the core traps. It runs about
 20 of them per UDP datagram received and 16 per datagram sent, at 1.2 us or more
-each. The model gives 48 Mbit/s of UDP RX with it and 66 without, on the same kernel.
+each. On the same kernel a board gives 47 Mbit/s of UDP RX with it and 70 without.
 
 Costs, in `costs.json` (picoseconds):
 
@@ -71,6 +71,19 @@ thirteen others. The board figures are the release benches of rtl8196e-gateway
 | UDP TX | -2 % | 3 % | 6 % | 0.84 |
 | UDP TX, former costs | +2 % | 3 % | 8 % | 0.81 |
 
+Predicted before the measurement: 6.18.70 (gateway v4.9.2) with both builds of
+iperf3 3.18, on one board and one boot, 2026-12-26, means of four runs of 20 s:
+
+| Case | Model | Board |
+|---|---:|---:|
+| UDP RX, iperf3 with `sync` | 47.9 Mbit/s | 47.1 |
+| UDP RX, iperf3 without `sync` | 69.5 Mbit/s | 70.3 |
+| UDP TX, iperf3 with `sync` | 33.7 Mbit/s | 34.9 |
+| UDP TX, iperf3 without `sync` | 37.3 Mbit/s | 38.8 |
+
+There too the loss of UDP RX was all at the socket (`RcvbufErrors`), none in the
+driver, as in the model.
+
 Other checks, none of them fitted, on 6.18.68 (gateway v4.9.1):
 
 | Case | Model | Board |
@@ -82,9 +95,10 @@ Other checks, none of them fitted, on 6.18.68 (gateway v4.9.1):
 | **TCP TX, 1 stream / 8 streams** | **63 / 62 Mbit/s** | **87 / 75.5** |
 
 **TCP TX is too low, and lower than with the former costs** (73 Mbit/s), whose
-errors partly made up for each other. The peer sends one ACK for two segments. With
-one for sixteen (`WIRE_ACK=16`) the model gives 74: the ACK rate of the bench host
-explains part of the gap, how much is not known until it is measured.
+errors partly made up for each other. The bias is steady, 24 to 30 % on seven
+kernels. The cause is not known. It is not the ACK rate: the bench host sends one
+ACK for two segments, as `wire.py` does (measured 2026-12-26). It is not one of
+the costs either: no set of them fits both TCP TX and the CPU use of TCP RX.
 
 The former costs charged 146 ns for each D-cache line operation, nine times the
 measured value. That cost had been fitted, before QEMU trapped `sync`, and hid
