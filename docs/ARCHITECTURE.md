@@ -230,6 +230,7 @@ then as 1.
 | 3:2 | I-cache locking | [Lexra] |
 | 4 / 5 | fill I-MEM and turn it on / turn it off | [Lexra], [board] |
 | 6 | "I-MEM on" in the SDK; **does nothing** after bit 5 | [SDK], [board] |
+| 7 | unknown: never tried | |
 | 8 | write back D-cache | [Lexra], [kernel] |
 | 9 | write back and invalidate D-cache | [Lexra], [kernel] |
 | 10 / 11 | D-MEM on / off | [Lexra], [board] |
@@ -518,22 +519,24 @@ flag is a word left in high memory across the reset.
 
 ## Contradictions between sources
 
-| Subject | One says | Another says | Believe |
-|---|---|---|---|
-| `CCTL` bits 7:6 | `lxregs.h`: I-cache lock, and also IROM on/off | Lexra: lock is 3:2; SDK: bit 6 is I-MEM on | the board: bit 6 does nothing. Bit 7 was not tried; do not start from `lxregs.h` |
-| DRAM clock on Lidl | boot loader comment: 193 MHz timings | strap field: 156.25 MHz | the strap: the board gives 155.5 |
-| SPI clock | driver up to v1.3: LX bus / divider, 25 MHz | datasheet: DRAM clock / divider, so 19.5 MHz at 156.25 | the datasheet: the board gives 19.4 |
-| Buffer runout bit | one SDK header: 16 | another, and the enable bit: 11 | the board: 16, for the status and the enable |
-| Watchdog reset flag | datasheet: `0x1800311c` bit 20 | board: always clear | the board |
+The board has settled all of these. They stay here as warnings for whoever reads the
+source.
 
-Contradictions that turned out to be mistakes in this repository's own files are
-corrected there and not listed.
+| Subject | The source says | The board says |
+|---|---|---|
+| `CCTL` bit 6 | SDK: I-MEM on. `lxregs.h` of the older ports: IROM on, or I-cache lock | it does nothing; bit 4 turns I-MEM on |
+| Buffer runout bit | one SDK header: status bit 11, and enable bit 11 | 16 for both, as the other SDK headers give for the status |
+| Watchdog reset flag | datasheet: `0x1800311c` bit 20 | always clear; read strap bit 23 |
+| DRAM clock on Lidl | the gateway's boot loader names its DDR timing value "193 MHz" | 155.5 MHz, as the strap says. The memory works with that value |
+
+Mistakes found in this repository's own files are corrected there and not listed.
 
 ## Open points
 
 | Point | What would settle it |
 |---|---|
 | Is the serial adapter the only cause of the starts at 380 MHz | more power-ons with and without it, on several boards and adapters, `BOOTSTRAP` line each time |
+| What `CCTL` bit 7 does; nothing here uses it | raise it with I-MEM filled, from a program in RAM, and see where the next fetch goes |
 | Anything on the Sengled board | the same probes there |
 
 Most of these need a test kernel or a bare-metal program, hence a board with a

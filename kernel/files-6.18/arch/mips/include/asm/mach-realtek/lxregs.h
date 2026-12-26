@@ -17,14 +17,16 @@
 #define LXCP0_ECAUSE		$1
 #define LXCP0_INTVEC		$2
 
+/*
+ * CCTL commands start on a 0 to 1 transition.  Bits 3:2 lock the I-cache in
+ * the LX4380 data sheet; bit 6 does nothing on the RTL8196E and bit 7 was not
+ * tried, so none of them has a name here (docs/ARCHITECTURE.md, "Caches").
+ */
 #define CP0_CCTL		$20
 #define CCTL_DInval		0x00000001
 #define CCTL_IInval		0x00000002
-#define CCTL_ILock		0x000000c0
 #define CCTL_IMEMFILL		0x00000010
 #define CCTL_IMEMOFF		0x00000020
-#define CCTL_IROM0ON		0x00000040
-#define CCTL_IROM0OFF		0x00000080
 #define CCTL_DWB		0x00000100
 #define CCTL_DWBInval		0x00000200
 #define CCTL_DMEMON		0x00000400

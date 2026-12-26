@@ -29,6 +29,8 @@ point releases it carries; driver versions are those of the driver's own
   the reset cause (bit 23 of the strap register), the clock of the SPI controller, and
   the starts at 380 MHz: a serial adapter connected at power-on can cause them, so
   remove it before a bench.
+- `lxregs.h` loses `CCTL_ILock`, `CCTL_IROM0ON` and `CCTL_IROM0OFF`: nothing used
+  them, and the names are wrong (bit 6, the lock) or untested (bit 7).
 - `calibrate.py` only compares: `--fit` is gone, and the `fit` list of a board file is
   no longer read.
 
@@ -41,6 +43,7 @@ point releases it carries; driver versions are those of the driver's own
 - `rtl819x-wdt` v1.13: the `last reset:` line reads the strap register, through a new
   `realtek,syscon` property of the watchdog node. It says `power-on` or `watchdog
   timeout or reboot`; it used to say power-on after every reset.
+  The devicetree binding describes the property.
 - `tests/qemu/nat`: `build.sh` could stop without a message (status 141), and `nat.py`
   could find no measurement for a guest left idle at the end of its run.
 - Kernel watch: a kernel bump that failed before trying the patches was never
