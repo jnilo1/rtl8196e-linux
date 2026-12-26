@@ -376,7 +376,7 @@ The same Lidl gateway, powered on twice on 2026-12-26 [board]:
   made by the boot loader; the third is an excerpt from an unidentified board.
 - Not every adapter does it: another user's serial capture reads 400 MHz.
 - A watchdog reset or a reboot does not read the pins again: powered on without the
-  adapter, the board kept 400 MHz through three reboots after the adapter was plugged
+  adapter, the board kept 400 MHz through two reboots after the adapter was plugged
   back in [board]. So connect it once the board is on.
 - The boot loader's "CPU: 400MHz" banner is a fixed text. Read the `BOOTSTRAP` line.
 
