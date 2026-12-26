@@ -80,7 +80,7 @@ dtb() {
 dtb "$HERE/dts/rtl8196e-totolink-n302r-plus.dts" n302r
 dtb "$tree/arch/mips/boot/dts/realtek/rtl8196e.dts" lidl
 
-# D-MEM model check: a bare-metal program, no kernel (dmem/dmem.S)
+# The D-MEM copy sequence of imem.S: a bare-metal program, no kernel (dmem/dmem.S)
 $X-gcc -nostdlib -static -mno-abicalls -fno-pic -G0 -Wl,--build-id=none \
   -T "$HERE/dmem/dmem.ld" -o "$OUT/dmem.elf" "$HERE/dmem/dmem.S"
 

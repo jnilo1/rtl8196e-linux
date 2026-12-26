@@ -8,8 +8,10 @@
 #       toolchain/ by build_toolchain.sh (sources checked, recipe fingerprint
 #       recorded in the prefix, as on a native host)
 #   /opt/rtl8196e/bin/qemu-system-mips            tests/qemu/build_qemu.sh:
-#       QEMU v11.1.4 + tests/qemu/qemu/*.patch (rtl8196e machine, plugins on)
-#   /opt/rtl8196e/kit/{icache.so,icache-replay}   tests/qemu/icache/build.sh
+#       QEMU and the patches of rtl8196e-qemu at tests/qemu/qemu.pin
+#       (rtl8196e machine, plugins on), fetched during the build
+#   /opt/rtl8196e/kit/{icache.so,icache-replay}   tests/qemu/icache/build.sh,
+#       from the same revision
 #   /opt/rtl8196e/qemu-plugin/include/plugins     QEMU's plugin header, to
 #       rebuild the cache tools from another checkout (QEMU_SRC)
 #
@@ -57,8 +59,8 @@ RUN PROJECT_ROOT=/opt/rtl8196e /opt/rtl8196e/src/toolchain/install_crosstool_ng.
     rm -rf /opt/rtl8196e/x-tools/crosstool-ng-* "$HOME/.crosstool-ng"
 
 # Patched QEMU: keep the binary and the plugin header, drop the tree.
-COPY --chown=builder:builder tests/qemu/build_qemu.sh /opt/rtl8196e/src/qemu/build_qemu.sh
-COPY --chown=builder:builder tests/qemu/qemu /opt/rtl8196e/src/qemu/qemu
+COPY --chown=builder:builder tests/qemu/qemu.pin tests/qemu/fetch_model.sh \
+    tests/qemu/build_qemu.sh /opt/rtl8196e/src/qemu/
 RUN QEMU_SRC=/opt/rtl8196e/qemu-src /opt/rtl8196e/src/qemu/build_qemu.sh && \
     install -D -m 755 /opt/rtl8196e/qemu-src/build/qemu-system-mips /opt/rtl8196e/bin/qemu-system-mips && \
     mkdir -p /opt/rtl8196e/qemu-plugin/include && \
@@ -66,9 +68,8 @@ RUN QEMU_SRC=/opt/rtl8196e/qemu-src /opt/rtl8196e/src/qemu/build_qemu.sh && \
     rm -rf /opt/rtl8196e/qemu-src
 
 # I-MEM cache tools (plugin and replay).
-COPY --chown=builder:builder tests/qemu/icache/build.sh tests/qemu/icache/icache.c \
-    tests/qemu/icache/replay.cpp /opt/rtl8196e/src/icache/
-RUN QEMU_SRC=/opt/rtl8196e/qemu-plugin OUT=/opt/rtl8196e/kit /opt/rtl8196e/src/icache/build.sh
+COPY --chown=builder:builder tests/qemu/icache/build.sh /opt/rtl8196e/src/qemu/icache/
+RUN QEMU_SRC=/opt/rtl8196e/qemu-plugin OUT=/opt/rtl8196e/kit /opt/rtl8196e/src/qemu/icache/build.sh
 
 ENV PATH=/opt/rtl8196e/x-tools/mips-lexra-linux-musl/bin:/opt/rtl8196e/bin:$PATH \
     QEMU=/opt/rtl8196e/bin/qemu-system-mips \

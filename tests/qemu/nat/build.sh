@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # build.sh — what nat.py and calibrate.py run, into $OUT (default tests/qemu/nat/out).
-# Run tests/qemu/build_qemu.sh and tests/qemu/build.sh first.
+# Run tests/qemu/build.sh first.
 #
-#   qemu-src/     the patched QEMU of tests/qemu plus patches/, in a tree of its own
-#   cost.so       the cost plugin
+#   qemu-src/     QEMU of rtl8196e-qemu at ../qemu.pin, with its patches-wire/
+#   cost.so       the cost plugin of the same revision
 #   vmlinux-nat   reference config + nat.config, with the I-MEM policy IMEM_POLICY
 #   n302r.dtb     eth0 = ports 1-4, eth1 = port 0
 #   nat.cpio      BusyBox, a static nft, feat and the rules
@@ -13,13 +13,12 @@
 #
 #   KERNEL=<line>       kernel line (default 6.18)
 #   IMEM_POLICY=<file>  I-MEM policy of the kernel (default: none, an empty window)
-#   QEMU_SRC, BASE_OUT  where tests/qemu/build_qemu.sh and build.sh wrote
+#   BASE_OUT            where tests/qemu/build.sh wrote
 #   SKIP_KERNEL=1       keep the kernel already built
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 PLATFORM=$(cd "$HERE/../../.." && pwd)
 OUT=${OUT:-$HERE/out}
-QEMU_SRC=${QEMU_SRC:-$HERE/../qemu-src}
 BASE_OUT=${BASE_OUT:-$HERE/../out}
 LINE=${KERNEL:-6.18}
 X=mips-lexra-linux-musl
@@ -33,30 +32,17 @@ OUT=$(cd "$OUT" && pwd)
 BUILD_ROOT=${BUILD_ROOT:-$PLATFORM/kernel}
 jobs=$(nproc)
 
-# QEMU
-TREE=0ec8d6ef3460654029d32a6873106833969f1b5e       # as in ../build_qemu.sh
+# QEMU with links of finite rate (patches-wire/), and the cost plugin
+model=$("$HERE/../fetch_model.sh")
 Q=$OUT/qemu-src
-want=$(cat "$HERE"/patches/*.patch | sha256sum)
+want=$(cat "$model"/build.sh "$model"/patches/*.patch "$model"/patches-wire/*.patch | sha256sum)
 if [ "$(cat "$OUT/qemu.stamp" 2>/dev/null)" != "$want" ]; then
   rm -rf "$Q"
-  git clone -q "$QEMU_SRC" "$Q"
-  git -C "$Q" log --format='%H %T' | awk -v t=$TREE '$2 == t && !n++ { print $1 }' > "$OUT/base"
-  [ -s "$OUT/base" ] || { echo "ERROR: $QEMU_SRC does not hold the tree $TREE" >&2; exit 1; }
-  git -C "$Q" checkout -q --detach "$(cat "$OUT/base")"
-  git -C "$Q" -c user.name=build -c user.email=build@localhost am -q "$HERE"/patches/*.patch
-  # the subprojects ./configure would download are in the first tree
-  for d in "$QEMU_SRC"/subprojects/*/; do
-    [ -e "$Q/subprojects/$(basename "$d")" ] || cp -a "$d" "$Q/subprojects/"
-  done
-  (cd "$Q" && ./configure --target-list=mips-softmmu --enable-plugins --enable-slirp \
-    --disable-docs --disable-werror --disable-sdl --disable-gtk --disable-vnc --disable-tools \
-    --disable-guest-agent >/dev/null)
+  WIRE=1 PREPARE=1 QEMU_SRC=$Q "$model/build.sh"
   echo "$want" > "$OUT/qemu.stamp"
 fi
-make -C "$Q/build" -j"$jobs" qemu-system-mips >/dev/null
-# shellcheck disable=SC2046  # pkg-config prints several words
-cc -O2 -Wall -shared -fPIC -o "$OUT/cost.so" "$HERE/cost.c" -I "$Q/include/plugins" \
-  $(pkg-config --cflags glib-2.0)
+WIRE=1 PREPARE=0 QEMU_SRC=$Q "$model/build.sh"
+QEMU_SRC=$Q OUT=$OUT "$model/plugins/build.sh"
 
 # Kernel
 if [ "${SKIP_KERNEL:-0}" != 1 ]; then

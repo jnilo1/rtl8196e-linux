@@ -1,9 +1,9 @@
 # QEMU tests for rtl8196e-eth
 
-Functional regression tests of the Ethernet driver without hardware, on a QEMU model of the RTL8196E, and a check of that model's D-MEM. QEMU boots the platform's `vmlinux` directly, with a devicetree and a small BusyBox initramfs. There is no flash image and no bootloader, so no vendor firmware is involved. The switch ports are QEMU network backends (slirp). Each one is a cable in one jack, and every cable is captured to a pcap.
+Functional regression tests of the Ethernet driver without hardware, on the QEMU model of the RTL8196E of [rtl8196e-qemu](https://github.com/jnilo1/rtl8196e-qemu). QEMU boots the platform's `vmlinux` directly, with a devicetree and a small BusyBox initramfs. There is no flash image and no bootloader, so no vendor firmware is involved. The switch ports are QEMU network backends (slirp). Each one is a cable in one jack, and every cable is captured to a pcap.
 
 ```bash
-tests/qemu/build_qemu.sh    # QEMU v11.1.4 (commit checked) + qemu/*.patch -> tests/qemu/qemu-src/build/qemu-system-mips
+tests/qemu/build_qemu.sh    # the QEMU of rtl8196e-qemu at qemu.pin -> tests/qemu/qemu-src/build/qemu-system-mips
 tests/qemu/build.sh         # kernels, DTBs, initramfs and dmem.elf -> tests/qemu/out/ (Linux host, Lexra toolchain)
 tests/qemu/run_tests.py     # all tests; exit code 0 when they pass, 1 otherwise
 tests/qemu/run_tests.py n302r-wan --logs /tmp/logs   # one test, keeping its console log and captures
@@ -15,7 +15,7 @@ tests/qemu/run_tests.py n302r-wan --logs /tmp/logs   # one test, keeping its con
 
 The [D-cache kit](dcache/README.md) counts data-cache misses by kernel symbol, to weigh a D-MEM placement. It is exploratory and stands apart from the tests below.
 
-The [routed-throughput bench](nat/README.md) estimates how fast a kernel routes, on the clock of a cost model. It uses a QEMU patch of its own and stands apart too.
+The [routed-throughput bench](nat/README.md) estimates how fast a kernel routes, on the clock of a cost model. It uses a QEMU variant of its own and stands apart too.
 
 Both test kernels start with zero bytes in I-MEM, even when the calling
 shell exports a firmware policy. The names `on` and `off` refer only to
@@ -40,7 +40,9 @@ QEMU starts the CPU at the ELF entry with the UHI convention: `a0 = -2` and `a1`
 
 ## The model
 
-The patches in `qemu/` add the Lexra RLX4181 CPU (`-cpu rlx4181`) and the `rtl8196e` machine to QEMU v11.1.4. `0001` to `0005` come from [openwrt-totolink-n302r](https://github.com/leon-wbr/openwrt-totolink-n302r) (`emu/qemu/` at commit `c95e689f6422c61cdcc29e53988d0a19bebdb228`, where `0005` is the second of two patches numbered `0004`); `0006` (direct boot), `0007` (D-MEM) and `0008` (a register description for the Lexra CPUs, so that a plugin can read the general registers) and `0009` (no `sync`, `sc` fails after an exception, PRId and TLB replacement, as measured on a Lidl gateway) were written for this repository. In that repository the model also boots a real N302R flash through the stock bootloader. Its `docs/emulator.md` describes every modelled block. The patches are vendored here, not fetched from there, so that a commit of this repository pins the exact model its tests ran on and the review covers the code that runs. They are GPL-2.0-or-later, as QEMU is.
+The emulator and the plugins live in [rtl8196e-qemu](https://github.com/jnilo1/rtl8196e-qemu). `qemu.pin` names the commit used here, so that a commit of this repository still pins the exact model its tests ran on. `fetch_model.sh` fetches that commit into `model/`, and the build scripts call it. [`docs/MODEL.md`](https://github.com/jnilo1/rtl8196e-qemu/blob/v1.0.0/docs/MODEL.md) there describes every modelled block and says how each fact is known; its README tells the origin of the patches.
+
+To move to another release of the model, change `tag` and `commit` in `qemu.pin`, remove `qemu-src/`, and run the tests. To try a change of the model before it is released, name your checkout: `MODEL_SRC=~/rtl8196e-qemu QEMU_SRC=/tmp/qemu-try tests/qemu/build_qemu.sh`, then `run_tests.py --qemu /tmp/qemu-try/build/qemu-system-mips`.
 
 What the tests rely on:
 
@@ -48,7 +50,7 @@ What the tests rely on:
 - **Ports.** `-M rtl8196e,lanport=N` puts the `-nic` cable in port N, and `pN=ID` puts `-netdev ID` in port N. A cabled port has link at 100/full in `PSRP` and on its PHY, and the other ports have no link.
 - **What reaches the CPU.** Broadcast and multicast, unicast to a MAC in a valid NETIF entry, unicast with a toCPU entry in the L2 table, or everything when `FFCR` traps unknown unicast.
 - **Received frames.** Each one arrives with `ph_portlist` = its cable's port and that port's PVID from `PVCR`.
-- **D-MEM.** 8 KiB of data RAM laid over physical memory where the COP3 data window (`DW base`) sits, on from a 0 → 1 edge of `CCTL` bit 10 to one of bit 11. Off keeps the content, and D-MEM is addressed by the offset in the window. Only the CPU sees it: the switch's DMA reads the SDRAM behind the window. The platform keeps `.dram` empty, so no kernel here turns the window on; `dmem` is what exercises it.
+- **D-MEM.** 8 KiB of data RAM over the COP3 data window, for the CPU's loads and stores only; the switch's DMA reads the SDRAM behind it. The platform keeps `.dram` empty, so no kernel here turns the window on; `dmem` is what exercises it. It costs and saves nothing in the emulator: the test says the sequence is correct, not that a placement is worth it.
 
 What it does not model, and so what these tests cannot catch:
 
@@ -56,7 +58,6 @@ What it does not model, and so what these tests cannot catch:
 - **Checksums and CRC.** The RX checksum-OK bits are always set, and the CRC is never checked.
 - **PHYs.** MDIO answers at once, from five generic MII PHYs.
 - **DMA coherency.** Descriptors and buffers remain coherent in the emulator. The optional instruction-cache plugin cannot detect missing DMA flushes or invalidations.
-- **I-MEM.** The machine stores the COP3 instruction-window registers and executes code from SDRAM. The plugin accounts for instruction fetches in the linked I-MEM interval without changing guest timing.
-- **D-MEM, where the model differs from the chip or was a guess.** The model moves the window at once when `DW base` is written while it is on, takes the window as 8 KiB whatever `DW top` says (a mismatch is logged under `-d guest_errors`), serves instruction fetches in the window from D-MEM, and applies the window to KSEG1 accesses. A board measured on 2026-12-26 agrees on the moved base and on KSEG1; it differs on the other two: the top register ends the window, and fetches read the SDRAM (`docs/ARCHITECTURE.md`, "I-MEM and D-MEM"). `dmem` depends on none of it. D-MEM costs and saves nothing in the emulator: the test says the sequence is correct, not that a placement is worth it.
+- **I-MEM timing.** The window works: a fill copies the SDRAM, and the kernel runs its I-MEM code from that copy. Fetching it costs what SDRAM costs; the plugins count it apart without changing guest timing. The emulator has no cache, so a fill sees every store: a missing D-cache write-back before the fill does not show.
 - **Host timing.** TCG throughput and timer delivery depend on the host. A fixed trace keeps the execution stream constant when comparing placements. It cannot reproduce timing feedback such as a change in NAPI batching.
 - **No PCIe, Wi-Fi or UART1.** The Lidl EFR32 bridge has nothing to talk to.

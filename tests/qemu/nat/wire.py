@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Peers of the rtl8196e machine that live in its virtual time.
 
-QEMU (patches/0001, -global rtl8196e-nic.wire=SOCK) hands every frame to this
+QEMU (patches-wire/ of rtl8196e-qemu, -global rtl8196e-nic.wire=SOCK) hands every frame to this
 process with its arrival time and waits for the answer: the frames to send and
 the time of the next wake-up. A peer therefore never runs late or early,
 whatever the load of the host, and a run repeats itself.

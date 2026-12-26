@@ -106,8 +106,8 @@ dependencies: `ninja-build pkg-config libglib2.0-dev libslirp-dev python3-venv`.
 
 `ci/image/Dockerfile` puts all of the above in one image, for CI jobs here and in
 the firmwares: the Lexra toolchain built from `toolchain/` (sources checked, recipe
-fingerprint recorded), `qemu-system-mips` from `tests/qemu/build_qemu.sh`, the cache
-tools of `tests/qemu/icache/` (`QEMU_KIT`), and the host side of the I-MEM replay
+fingerprint recorded), `qemu-system-mips` and the cache tools (`QEMU_KIT`) of
+[rtl8196e-qemu](https://github.com/jnilo1/rtl8196e-qemu) at `tests/qemu/qemu.pin`, and the host side of the I-MEM replay
 campaign (`ip`, `tc`, `iperf3`, `mksquashfs`, OpenMP, `rootlesskit`). It installs
 packages inside the image only, never on a host.
 
@@ -179,7 +179,9 @@ holds nothing but kernel point releases. The merge into `dev` keeps `dev`'s
 ## QEMU and I-MEM placement
 
 [Run the Ethernet tests](tests/qemu/README.md) to boot the platform directly
-with a test devicetree and BusyBox initramfs. Both reference kernels use
+with a test devicetree and BusyBox initramfs. The emulator is
+[rtl8196e-qemu](https://github.com/jnilo1/rtl8196e-qemu), at the commit that
+`tests/qemu/qemu.pin` names. Both reference kernels use
 **0 bytes of I-MEM**. The build checks that `__iram == __iram_tail`.
 
 [Record and replay a workload](tests/qemu/icache/README.md) to compare a

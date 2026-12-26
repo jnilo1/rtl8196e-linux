@@ -5,7 +5,6 @@
 !toolchain/
 toolchain/**/*.md
 !tests/qemu/build_qemu.sh
-!tests/qemu/qemu/
+!tests/qemu/fetch_model.sh
+!tests/qemu/qemu.pin
 !tests/qemu/icache/build.sh
-!tests/qemu/icache/icache.c
-!tests/qemu/icache/replay.cpp
