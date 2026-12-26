@@ -30,7 +30,7 @@ point releases it carries; driver versions are those of the driver's own
   the starts at 380 MHz: a serial adapter connected at power-on can cause them, so
   remove it before a bench.
 - `lxregs.h` loses `CCTL_ILock`, `CCTL_IROM0ON` and `CCTL_IROM0OFF`: nothing used
-  them, and the names are wrong (bit 6, the lock) or untested (bit 7).
+  them, and bits 7:6 do nothing on a Lidl gateway.
 - `calibrate.py` only compares: `--fit` is gone, and the `fit` list of a board file is
   no longer read.
 
