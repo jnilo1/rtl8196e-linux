@@ -281,12 +281,16 @@ D-MEM [board]:
 
 Rules that follow:
 
-- **Never put a DMA buffer or descriptor under either window.** On the LX4380
-  D-MEM is never visible on the system bus [Lexra]; on this chip it was not
-  tested, and there is no reason to expect better.
-- Keep the two windows apart. A kernel that overlapped them hung.
+- **Never put a DMA buffer or descriptor under either window.** The DMA of the switch
+  reads and writes the DRAM behind it, never the on-chip memory [board], as on the
+  LX4380 for D-MEM [Lexra]. The CPU and the switch would see two different copies.
+- Keep the two windows apart. Where they overlap, fetches read I-MEM, loads and
+  stores D-MEM, and a fill copies the DRAM behind D-MEM, not what D-MEM holds
+  [board]. The overlap itself hangs nothing; a kernel that overlapped them once hung,
+  for a reason not established.
 - Align the base to the size of the memory. The register accepts a multiple of
-  1 KiB, but nobody has tried what the memory then does.
+  1 KiB, but the window then serves nothing [board]: tried 1 and 4 KiB off for I-MEM,
+  4 KiB off for D-MEM.
 - The contents after reset are undefined.
 
 I-MEM placement is a firmware policy: [kernel/imem/README.md](../kernel/imem/README.md).
@@ -494,8 +498,6 @@ corrected there and not listed.
 | Point | What would settle it |
 |---|---|
 | LOPI priority | route two pending sources to two lines, unmask both at once |
-| Are I-MEM and D-MEM invisible to DMA here | a DMA into a window of a disposable buffer |
-| What a window does with a base not aligned to the memory's size | the I-MEM and D-MEM probe, with such a base |
 | Buffer runout bit | hold back buffer descriptors in the driver and read the status |
 | Reset cause | one cold start: read the `BOOTSTRAP` line, bit 23 |
 | Whether, and why, the board sometimes starts near 380 MHz | cold starts with and without the serial adapter, `BOOTSTRAP` line each time |
@@ -512,8 +514,8 @@ serial console or someone beside it.
   (2026-12-24, user-space probes); I-cache geometry and
   CP0 `Config` (2026-08-08); D-MEM integrity and latency, D-cache geometry
   (2026-08-09); D-cache geometry again (2026-12-20); `Wired`, the I-MEM and D-MEM
-  windows and the D-cache on stores (2026-12-26, a bare-metal program run from
-  RAM); pipeline, cache and SDRAM costs (2026-12-26, user-space
+  windows, what DMA sees of them and the D-cache on stores (2026-12-26, two
+  bare-metal programs run from RAM); pipeline, cache and SDRAM costs (2026-12-26, user-space
   probes, `tests/qemu/nat/README.md`). The cache probes are
   `icache_probe.c` and `dcache_probe.c` in `arch/mips/realtek/`; the D-MEM probe
   was not carried over to this repository. The `Config` value was copied by hand
