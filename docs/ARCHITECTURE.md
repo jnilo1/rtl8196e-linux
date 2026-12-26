@@ -375,8 +375,9 @@ The same Lidl gateway, powered on twice on 2026-12-26 [board]:
   the same model. Of the maintainer's three at 400 MHz, two follow a change of clock
   made by the boot loader; the third is an excerpt from an unidentified board.
 - Not every adapter does it: another user's serial capture reads 400 MHz.
-- Whether the pins are read again at a watchdog reset is not known: with the adapter
-  still connected, the field stayed at 2 [board].
+- A watchdog reset or a reboot does not read the pins again: powered on without the
+  adapter, the board kept 400 MHz through two reboots after the adapter was plugged
+  back in [board]. So connect it once the board is on.
 - The boot loader's "CPU: 400MHz" banner is a fixed text. Read the `BOOTSTRAP` line.
 
 **Before a timing or a throughput test, power the board on without the adapter and
@@ -395,7 +396,7 @@ Other clocks:
 | LX bus | 200 MHz | [kernel] |
 | Timer and watchdog tick | 25 kHz = LX bus / 8000 | [kernel] |
 | DRAM | 155.5 MHz, by the timing of the SPI controller; the strap says 156.25 | [board] |
-| SPI flash | the **DRAM** clock / divider, not the LX bus | [Realtek], [board]; the port assumes the LX bus |
+| SPI flash | the **DRAM** clock / divider, not the LX bus | [Realtek], [board] |
 
 ## Peripherals
 
@@ -435,8 +436,8 @@ drivers carry the bit definitions.
   seen. **Bit 23 of the strap register** is the one to read: clear after a
   power-on (two recorded, 2026-12-26), set after every watchdog reset [board].
   Realtek's boot code tests it to print "Reboot Result from Watchdog Timeout!". A
-  software reboot sets it too, being a watchdog expiry. The watchdog driver still
-  reads bit 20, so its "last reset" line says power-on after a watchdog reset.
+  software reboot sets it too, being a watchdog expiry. The watchdog driver
+  reads it since v1.13; before, its "last reset" line always said power-on.
 
 ### GPIO and pin multiplexing
 
@@ -448,11 +449,12 @@ shared with the port LEDs. See `drivers/gpio/DESIGN.md`.
 
 ### SPI flash
 
-Polled, 4 bytes at a time in this port; no DMA. Dividers are the even values
-from 2 to 16, of the DRAM clock: each step of 2 adds 411.5 ns to a read of 4 bytes,
-two more periods for each of 32 bits, at 155.5 MHz [board]. A read also costs about 130 ns whatever the
-divider. The port computes from 200 MHz, so the divider 8 it takes for 25 MHz gives
-19.4 MHz: slower than asked, never faster.
+Polled, 4 bytes at a time in this port; no DMA. The divider is an even value from 2
+to 16, of the DRAM clock: each step of 2 adds 411.5 ns to a read of 4 bytes, two more
+periods for each of 32 bits at 155.5 MHz [board]. A read also costs about 130 ns
+whatever the divider. The port divides by 6, 25.9 MHz. Up to `spi-rtl819x` v1.3 it
+took the parent for 200 MHz and divided by 8, 19.4 MHz. The whole flash of a Lidl
+gateway reads the same at both speeds [board].
 
 ### Ethernet
 
@@ -520,7 +522,7 @@ flag is a word left in high memory across the reset.
 |---|---|---|---|
 | `CCTL` bits 7:6 | `lxregs.h`: I-cache lock, and also IROM on/off | Lexra: lock is 3:2; SDK: bit 6 is I-MEM on | the board: bit 6 does nothing. Bit 7 was not tried; do not start from `lxregs.h` |
 | DRAM clock on Lidl | boot loader comment: 193 MHz timings | strap field: 156.25 MHz | the strap: the board gives 155.5 |
-| SPI clock | driver: LX bus / divider, 25 MHz | datasheet: DRAM clock / divider, so 19.5 MHz at 156.25 | the datasheet: the board gives 19.4 |
+| SPI clock | driver up to v1.3: LX bus / divider, 25 MHz | datasheet: DRAM clock / divider, so 19.5 MHz at 156.25 | the datasheet: the board gives 19.4 |
 | Buffer runout bit | one SDK header: 16 | another, and the enable bit: 11 | the board: 16, for the status and the enable |
 | Watchdog reset flag | datasheet: `0x1800311c` bit 20 | board: always clear | the board |
 

@@ -2,7 +2,7 @@
 
 | Item | Value |
 |---|---|
-| Driver | `rtl819x-wdt` v1.12 |
+| Driver | `rtl819x-wdt` v1.13 |
 | Hardware register | `WDTCNR`, physical `0x1800311c` |
 | Watchdog clock | 25 kHz, shared CDBR-derived timer clock |
 | Hardware windows | approximately 1.31 s to 671 s |
@@ -35,6 +35,22 @@ The two writes in the final sequence are intentional. The first clears and
 stops the counter; the second starts it from a known cleared state in the
 minimum overflow bucket. Do not collapse or reorder them without hardware
 validation.
+
+## Reset cause
+
+The probe prints one `last reset:` line from bit 23 of the strap register
+(`0x18000008`), read through the `realtek,syscon` phandle:
+
+| Bit 23 | Line |
+|---|---|
+| 0 | `power-on` |
+| 1 | `watchdog timeout or reboot` |
+
+A software reboot is a watchdog expiry, so the hardware cannot tell the two
+apart; a `previous panic:` line can. `WDTCNR` bit 20, the datasheet's indicator,
+stays clear on the silicon seen. Without the phandle the line says `unknown` and
+the watchdog works as usual. For the same reason `WDIOF_CARDRESET` is not
+reported.
 
 ## Panic path
 
@@ -77,9 +93,10 @@ bootloader constant must match. The watchdog record never reuses `boothold`.
 ## Validation
 
 1. Build the watchdog object and the board DTB with warnings enabled.
-2. Boot with `CONFIG_RTL819X_WDT=y`; verify the v1.12 probe banner.
+2. Boot with `CONFIG_RTL819X_WDT=y`; verify the v1.13 probe banner.
 3. Confirm normal feeder pings and a clean software reboot.
 4. In a controlled test image, trigger a panic; verify a watchdog reset,
    exactly one post-boot record line, and that it is cleared on the following
    boot.
-5. Verify bootloader handoff still works independently of the crash page.
+5. Check the `last reset:` line after a power-on and after a reboot.
+6. Verify bootloader handoff still works independently of the crash page.

@@ -2,15 +2,16 @@
 
 > **Cumulative audit ledger.** The current-state table is authoritative.
 > Descriptions of removed diagnostic implementations are historical rationale,
-> not a description of code still present in v1.12.
+> not a description of code still present.
 
 | Current state | Authoritative value |
 |---|---|
+| **Current implementation** | driver v1.13 |
 | **Audited code** | driver v1.12; panic record v9 (108 bytes) |
 | **Last audit pass** | 2026-07-29 — A1, production-rewrite audit |
 | **Last fully audited baseline** | v1.12 |
-| **Post-baseline changes** | none |
-| **Validation state** | build passed; 2026-07-30 target panic/reset/one-shot test passed 10/10 |
+| **Post-baseline changes** | v1.13: the `last reset:` line reads strap bit 23 (WDT-011). Not covered by an audit pass |
+| **Validation state** | build passed; 2026-07-30 target panic/reset/one-shot test passed 10/10 (v1.12). v1.13: right line after a reboot on the target gateway, 2026-12-26; not yet seen after a power-on |
 | **Maintained kernels** | Linux 6.18 and 7.3, identical source |
 | **Current finding registry** | findings closed, legacy IDs and residual constraints below |
 | **DT dependency** | dedicated `watchdog-crash@1ffd000`, `no-map` |
@@ -78,6 +79,7 @@ history (the `AUDIT.md` preceding the v1.12 rewrite).
 | WDT-008 | closed (v1.2) | soft-lockup blind spot: panic notifier + `BOOTPARAM_SOFTLOCKUP_PANIC=y` → ~23 s autonomous recovery |
 | WDT-009 | closed (v1.2) | panic notifier priority pinned `INT_MAX` |
 | WDT-010 | closed (v1.4) | v1.3 arm-race regression: a single-write arm let a stale up-counter (userspace-armed OVSEL=9) instantly overflow the OVSEL=0 threshold, resetting the chip before the post-mortem write. Fixed by the two-step arm (clear while halted, then enable), still used by `rtl819x_wdt_arm_reset()` |
+| WDT-011 | fixed (v1.13) | `last reset:` read `WDTCNR` bit 20, always clear, and so said power-on after a watchdog reset. It now reads strap bit 23, measured on a Lidl gateway on 2026-12-26: clear after two power-ons, set after every watchdog reset |
 
 ## CDBR slowclk rationale (formerly section 6)
 
@@ -111,8 +113,8 @@ is the value this firmware's validation has proven.
 
 - The watchdog clock is derived from CDBR, shared with the timer block. Any
   board change to that divider must revalidate watchdog timing.
-- The RTL8196E reset-indicator bit is not reliable on all observed silicon; do
-  not use it as sole proof of watchdog reset.
+- `WDTCNR` bit 20 is not a reset indicator on the silicon seen; use strap bit
+  23 (WDT-011).
 - The compact record is deliberately insufficient for incident forensics.
   Reintroduce diagnostics only in a separate debug build, not this driver.
 

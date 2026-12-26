@@ -28,13 +28,19 @@ point releases it carries; driver versions are those of the driver's own
   `sc` fail, the priority of the vectored interrupt lines, the buffer runout bit (16),
   the reset cause (bit 23 of the strap register), the clock of the SPI controller, and
   the starts at 380 MHz: a serial adapter connected at power-on can cause them, so
-  remove it before a bench. The flash runs at 19.4 MHz and not at 25: the documents of
-  `spi-rtl819x` say so, the driver is unchanged.
+  remove it before a bench.
 - `calibrate.py` only compares: `--fit` is gone, and the `fit` list of a board file is
   no longer read.
 
 ### Fixed
 
+- `spi-rtl819x` v1.4: the parent clock is the DRAM clock (`dramclk`, 156.25 MHz), not
+  the 200 MHz LX bus. The flash of the two boards runs at 25.9 MHz; it ran at 19.4
+  while the driver reported 25. A board devicetree that keeps
+  `spi-max-frequency = <25000000>` stays at 19.4 MHz.
+- `rtl819x-wdt` v1.13: the `last reset:` line reads the strap register, through a new
+  `realtek,syscon` property of the watchdog node. It says `power-on` or `watchdog
+  timeout or reboot`; it used to say power-on after every reset.
 - `tests/qemu/nat`: `build.sh` could stop without a message (status 141), and `nat.py`
   could find no measurement for a guest left idle at the end of its run.
 - Kernel watch: a kernel bump that failed before trying the patches was never

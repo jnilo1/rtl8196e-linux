@@ -12,10 +12,12 @@
 #include <linux/bitops.h>
 #include <linux/ctype.h>
 #include <linux/delay.h>
+#include <linux/err.h>
 #include <linux/io.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/math64.h>
+#include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/notifier.h>
@@ -23,6 +25,7 @@
 #include <linux/of_reserved_mem.h>
 #include <linux/panic_notifier.h>
 #include <linux/platform_device.h>
+#include <linux/regmap.h>
 #include <linux/string.h>
 #include <linux/timekeeping.h>
 #include <linux/watchdog.h>
@@ -32,7 +35,7 @@
 #include <asm/ptrace.h>
 
 #define DRIVER_NAME		       "rtl819x-wdt"
-#define DRV_VERSION			"1.12"
+#define DRV_VERSION			"1.13"
 
 /* WDTCNR layout, RTL8196E-CG datasheet table 27. */
 #define WDTE_SHIFT			24
@@ -45,6 +48,14 @@
 #define WDT_OVSEL_MAX			WDT_OVSEL(0x9)
 #define WDT_ENABLE_PATTERN		WDT_OVSEL_MAX
 #define WDT_DISABLE_PATTERN		(WDTE_STOP | WDT_OVSEL_MAX)
+
+/*
+ * Strap register of the system controller.  Bit 23 is clear after a
+ * power-on and set by a watchdog expiry, which is also how a software
+ * reboot resets the chip.  WDIND stays clear on the silicon seen (WDT-011).
+ */
+#define SYSC_STRAP			0x08
+#define SYSC_STRAP_REBOOTED		BIT(23)
 
 /* Timer clock is 25 kHz; OVSEL=9 is about 671 s. */
 #define WDT_TIMEOUT_SECS_DEFAULT	60U
@@ -267,6 +278,19 @@ static const struct watchdog_ops rtl819x_wdt_ops = {
 	.restart	= rtl819x_wdt_restart,
 };
 
+static const char *rtl819x_wdt_reset_cause(struct device *dev)
+{
+	struct regmap *sysc;
+	u32 strap;
+
+	sysc = syscon_regmap_lookup_by_phandle(dev->of_node, "realtek,syscon");
+	if (IS_ERR(sysc) || regmap_read(sysc, SYSC_STRAP, &strap))
+		return "unknown";
+
+	return (strap & SYSC_STRAP_REBOOTED) ? "watchdog timeout or reboot" :
+					       "power-on";
+}
+
 static int rtl819x_wdt_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -295,8 +319,7 @@ static int rtl819x_wdt_probe(struct platform_device *pdev)
 
 	raw = readl(wdt->base);
 	dev_info(dev, "last reset: %s (WDTCNR=0x%08x)\n",
-		 (raw & WDIND) ? "watchdog timeout" : "power-on / pin reset",
-		 raw);
+		 rtl819x_wdt_reset_cause(dev), raw);
 	if (raw & WDIND)
 		writel(raw | WDIND, wdt->base);
 	raw = readl(wdt->base);

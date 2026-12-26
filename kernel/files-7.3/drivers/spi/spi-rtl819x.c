@@ -31,7 +31,10 @@
 #include <linux/unaligned.h>
 
 #define DRIVER_NAME "realtek-spi"
-#define DRV_VERSION "1.3"
+#define DRV_VERSION "1.4"
+
+/* The block divides the DRAM clock, not the LX bus clock (audit SPI-011) */
+#define RTK_SPI_PARENT_HZ 156250000
 
 /* Registers */
 #define RTK_SPI_CONFIG_OFFSET 0x00
@@ -140,7 +143,7 @@ static void rtk_set_default_config(struct realtek_spi_data *rsd, u32 div_idx)
 
 static u32 rtk_choose_div_idx(struct realtek_spi_data *rsd, u32 hz)
 {
-	u32 parent = rsd->parent_rate ? rsd->parent_rate : 200000000;
+	u32 parent = rsd->parent_rate ? rsd->parent_rate : RTK_SPI_PARENT_HZ;
 	u32 best_idx =
 		ARRAY_SIZE(realtek_spi_clk_div_table) - 1; /* 16 by default */
 	u32 i;
@@ -288,10 +291,10 @@ static noinline int realtek_spi_transfer_one(struct spi_controller *master,
 						       master->max_speed_hz);
 	u32 div_idx = rtk_choose_div_idx(rsd, hz);
 
-	/* No divisor reaches a request below parent/16 (12.5 MHz at the
-	 * 200 MHz LX clock); the fallback then runs the wire *above* the
+	/* No divisor reaches a request below parent/16 (9.8 MHz at the
+	 * 156.25 MHz DRAM clock); the fallback then runs the wire *above* the
 	 * requested ceiling — audit SPI-004. No such device exists today
-	 * (the flash runs at 25 MHz, divisor 8 exact); warn if one shows up.
+	 * (the flash runs at 26 MHz, divisor 6); warn if one shows up.
 	 */
 	if (hz && (rsd->parent_rate / realtek_spi_clk_div_table[div_idx]) > hz)
 		dev_warn_once(&spi->dev,
@@ -496,7 +499,7 @@ static int realtek_spi_probe(struct platform_device *pdev)
 		of_property_read_u32(pdev->dev.of_node, "clock-frequency",
 				     &rate);
 	if (!rate)
-		rate = 200000000; /* fallback: LX bus clock on RTL8196E */
+		rate = RTK_SPI_PARENT_HZ;
 	rsd->parent_rate = rate;
 
 	master->max_speed_hz = rate / 2; /* div=2 */

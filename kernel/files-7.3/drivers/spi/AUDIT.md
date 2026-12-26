@@ -6,12 +6,12 @@
 
 | Current state | Authoritative value |
 |---|---|
-| **Current implementation** | `spi-rtl819x` v1.3 |
+| **Current implementation** | `spi-rtl819x` v1.4 |
 | **Audited code** | driver 1.2 (`DRV_VERSION` in `spi-rtl819x.c`) |
 | **Last audit pass** | 2026-07-30 — A2, independent static security/performance audit |
 | **Last fully audited baseline** | v1.2 |
-| **Post-baseline changes** | v1.3 adds the NOR wear statistics (`DESIGN.md` §7): an accounting wrapper in front of the unchanged transfer engine and three read-only sysfs files. Not covered by an independent audit pass |
-| **Validation state** | v1.3 (W1, 2026-12-04): full builds and `W=1` on both lines, `checkpatch --strict` clean, storage gate passed on the bench gateway, counters checked against raw flash dumps, paired throughput bench against the shipped v4.8.1 image — see the ledger. Earlier: target smoke for v1.2 (V1); full storage gate for v1.1 (A1) |
+| **Post-baseline changes** | v1.3 adds the NOR wear statistics (`DESIGN.md` §7): an accounting wrapper in front of the unchanged transfer engine and three read-only sysfs files. v1.4 corrects the parent clock and runs the flash at divisor 6 instead of 8 (SPI-011). Neither is covered by an independent audit pass |
+| **Validation state** | v1.4 (R1, 2026-12-26): all four partitions read back identical on the bench gateway; writes at the new clock not tried, **storage gate still to pass**. v1.3 (W1, 2026-12-04): full builds and `W=1` on both lines, `checkpatch --strict` clean, storage gate passed on the bench gateway, counters checked against raw flash dumps, paired throughput bench against the shipped v4.8.1 image — see the ledger. Earlier: target smoke for v1.2 (V1); full storage gate for v1.1 (A1) |
 | **Maintained kernels** | Linux 6.18 and 7.3, identical source |
 | **Current finding registry** | §4 |
 | **Scope** | driver, SPI-core contracts, Kconfig/Makefile, DT controller/NOR consumer and storage integrity |
@@ -26,6 +26,18 @@
 | V1 | 2026-07-30 | v1.2 | no code change; boot, stable MTD hashes and small JFFS2 readback confirmed | target smoke |
 | P1 | 2026-07-30 | v1.2 | v1.2 ported unchanged to the second kernel line (then 7.1) | full image and targeted `W=1` object builds |
 | W1 | 2026-12-04 | v1.2 → v1.3 | NOR wear statistics added; no finding raised or closed, not an audit pass | builds, storage gate, counter cross-check and paired bench — detailed below |
+| R1 | 2026-12-26 | v1.3 → v1.4 | SPI-011 found and fixed; not an audit pass | builds, and a read-back of the whole flash at both clocks — detailed below |
+
+### R1 validation (2026-12-26, bench gateway, lidl, 6.18)
+
+Two kernels run from RAM, one with v1.3 (divisor 8), one with v1.4 (divisor 6), all
+partitions read-only and none mounted. CONFIG read back as `0x7fc00000` and
+`0x5fc00000`. Each read the four partitions three times: 24 reads, the same MD5 per
+partition, no erase and no byte programmed. The 12 MiB partition takes 10.29 s
+instead of 11.69, MD5 included. Both lines and both boards build without warning, also
+with `W=1`; `checkpatch.pl --strict` is clean.
+
+Not covered: programming and erasing at 25.9 MHz, and the Sengled board.
 
 ### W1 validation (2026-12-04, bench gateway, lidl, 6.18.66 unless stated)
 
@@ -135,9 +147,8 @@ contract bug (SPI-009), both fixed in v1.2.
   to ÷16, above the requested ceiling, silently. v1.1 publishes
   `min_speed_hz = parent/16`, so the SPI core's `__spi_validate()` rejects any
   lower `xfer->speed_hz` before `transfer_one`; the driver's `dev_warn_once`
-  branch is only a defensive fallback. The flash runs at ÷8:
-  25 MHz by the driver's 200 MHz parent, 19.4 MHz on the wire (measured
-  2026-12-26: the parent is the DRAM clock, 155.5 MHz).
+  branch is only a defensive fallback. The parent was
+  wrong too: see SPI-011.
 - **SPI-005 (hygiene).** French comments; translated (SPI-S03).
 - **SPI-007 (info).** No version identity; `MODULE_VERSION` and probe banner
   added (SPI-S03).
@@ -182,6 +193,13 @@ contracts before reading this document; no kernel was built or flashed for it.
   and the optional clock are assumed to survive the bound lifetime, which holds
   on this gateway (no supported suspend). Add suspend/resume only together with
   a real platform power-state test.
+- **SPI-011 (low; fixed v1.4).** The parent clock was taken for the 200 MHz LX
+  bus. The controller divides the DRAM clock: 155.5 MHz, from the time of reads
+  at seven divisors on a Lidl gateway (2026-12-26). The flash ran at 19.4 MHz for
+  25 asked, and the reported rate was too high. v1.4 takes `dramclk` as the
+  parent. Divisor 8 would still be the choice for 25 MHz, so the devicetree now
+  asks for 156.25 / 6, 26.04 MHz. The boot loader reads the same flash at
+  divisor 2.
 - **SPI-P01 (info, partial v1.2).** `xfer->effective_speed_hz` now reports
   `parent_rate / divisor`, correcting the SPI-core contract without changing
   the programmed clock. Caching the CONFIG write for consecutive same-speed
@@ -189,7 +207,7 @@ contracts before reading this document; no kernel was built or flashed for it.
   gain and needs an on-target measurement.
 
 Performance: the block is a polled 4-byte shift register with no documented
-FIFO, DMA or IRQ; at 25 MHz the wire ceiling is 3.125 MB/s and every four data
+FIFO, DMA or IRQ; at 25.9 MHz the wire ceiling is 3.2 MB/s and every four data
 bytes cost one DATA MMIO plus at least one READY read. Buffer loops are linear
 and each wait is capped at 10 ms.
 
@@ -210,12 +228,12 @@ Considered and rejected:
 
 - **Direct word access in the aligned loops.** `get/put_unaligned` after the
   alignment prologue is pessimistic, but tens of ns per word vanish against
-  ~1.3 µs of 25 MHz wire time; not worth a storage re-validation.
+  ~1.2 µs of 26 MHz wire time; not worth a storage re-validation.
 - **`spi-mem` conversion.** Nothing to accelerate on a plain shift register;
   large churn on the most corruption-sensitive path for unmeasured benefit.
 - **Interrupt-driven transfers.** No evidence of a usable IRQ; a 1 µs poll suits
   a single-purpose flash bus.
-- **Clock fallback cleanup.** The clk → DT property → 200 MHz fallback chain is
+- **Clock fallback cleanup.** The clk → DT property → 156.25 MHz fallback chain is
   reachable depending on DT generation; harmless, kept.
 
 ---
@@ -227,13 +245,14 @@ Considered and rejected:
 | SPI-001 | low (dormant) | fixed (v1.1) | CS deselect drove the other CS line low |
 | SPI-002 | low (dormant) | fixed (v1.1) | CPOL/CPHA advertised, never programmed |
 | SPI-003 | low (dormant) | fixed (v1.1) | 16/24/32 bpw advertised, byte-stream only |
-| SPI-004 | info | fixed (v1.1) | sub-12.5 MHz requests rejected by the core via `min_speed_hz`; `dev_warn_once` fallback |
+| SPI-004 | info | fixed (v1.1) | requests below parent/16 rejected by the core via `min_speed_hz`; `dev_warn_once` fallback |
 | SPI-005 | hygiene | fixed (v1.1) | comments translated to English |
 | SPI-006 | **medium** | fixed (v1.2) | devm ordering unregisters/drains before CS parking and clock disable |
 | SPI-007 | info | fixed (v1.1) | `MODULE_VERSION` + probe banner added |
 | SPI-008 | info | fixed (v1.1) | dead full-duplex check dropped |
 | SPI-009 | low (dormant) | fixed (v1.2) | active-high CS no longer advertised; duplicate inversion removed |
 | SPI-010 | info | open / platform-dormant | no suspend/resume clock/register restoration |
+| SPI-011 | low | fixed (v1.4), storage gate to pass | wrong parent clock: the flash ran at 19.4 MHz for 25 asked |
 | SPI-P01 | info | partial (v1.2) | `effective_speed_hz` reported; CONFIG caching deferred pending measurement |
 | SPI-S01…S04 | — | implemented (v1.1) | §3 |
 | SPI-S05, SPI-S06 | — | implemented (v1.2) | §3 |
@@ -257,3 +276,6 @@ SPI-006 changed.
 v1.3 leaves the transfer engine as it was and adds the wear statistics in front
 of it. That change passed the storage gate and the W1 checks above; it has not
 been through an independent audit pass.
+
+v1.4 changes the clock of every flash access. It has been read back on a
+board; the full storage gate, writes included, must pass before a firmware ships it.
