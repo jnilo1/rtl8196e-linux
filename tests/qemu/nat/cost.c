@@ -195,7 +195,11 @@ static uint32_t reg(unsigned n)
     return (uint32_t)b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3];
 }
 
-/* cache 0x15 (D hit write-back invalidate, the DMA paths) */
+/*
+ * cache 0x15 (D hit write-back invalidate, the DMA paths). cop= is the price
+ * of the line whatever its state: the board's 17 ns were measured on frames
+ * just written, write-back included. wback= is for evictions only.
+ */
 static void cop(unsigned cpu, void *u)
 {
     uint32_t op = GPOINTER_TO_UINT(u), a = reg((op >> 21) & 31) + (int16_t)op;
@@ -209,10 +213,6 @@ static void cop(unsigned cpu, void *u)
     }
     for (int w = 0; w < 2; w++) {
         if (s->tag[w] == p) {
-            if (s->dirty[w]) {
-                c.wback++;
-                pend += p_wback;
-            }
             s->tag[w] = EMPTY;
             s->dirty[w] = false;
         }

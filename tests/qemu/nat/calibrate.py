@@ -31,7 +31,9 @@ CASES = {
     'cpu-rx8-trust': (dict(streams=8, rate=7.5e6), '1', '1'),
     'idle': (None, '', '2'),
 }
-FREE = {'line': ('imiss', 'dmiss'), 'seq': ('iseq', 'dseq'), 'cop': ('cop',)}
+# insn, mem, dmiss and cop were measured on a board: --fit leaves them alone. A
+# free cop once went to nine times its measured value to make up for another error.
+FREE = {'imiss': ('imiss',), 'iseq': ('iseq',), 'dseq': ('dseq',)}
 
 
 def flash(iperf3):

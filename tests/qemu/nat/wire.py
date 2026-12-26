@@ -19,6 +19,9 @@ MSS = 1448
 # Segments a flow sends before fq_codel passes to the next one. Eight gives the
 # board's figures with eight iperf3 streams (README.md, "Calibration").
 BURST = int(os.environ.get('WIRE_BURST', 8))
+# Segments per ACK. A host that merges segments (GRO) sends fewer ACKs than one
+# every second segment; how many the bench host sends was not measured.
+ACK_EVERY = int(os.environ.get('WIRE_ACK', 2))
 
 
 def fold(s):
@@ -184,7 +187,7 @@ class Host:
 
 
 class Tcp:
-    """Enough TCP: window scale, timestamps, an ACK every second segment, a
+    """Enough TCP: window scale, timestamps, an ACK every ACK_EVERY segments, a
     40 ms delayed ACK, SACK both ways, slow start, a congestion window that
     loses 30 % per loss event (cubic's factor) and grows by one segment per
     round trip, a 200 ms retransmission timer.
@@ -402,7 +405,7 @@ class Tcp:
                 self.pend = 2
                 if self.on_data:
                     self.on_data(d)
-            if self.pend >= 2 or fl & 1:
+            if self.pend >= ACK_EVERY or fl & 1:
                 self.seg(0x10, self.iss + self.nxt)
             elif self.pend == 1:
                 self.w.at(self.w.now + 40 * MS, self.delack)

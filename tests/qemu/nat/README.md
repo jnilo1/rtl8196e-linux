@@ -3,9 +3,9 @@
 `tests/qemu` checks that the Ethernet driver works. This bench estimates how
 fast the kernel routes: NAT throughput and CPU use by GRO mode, software flow
 offload, I-MEM policy and kind of traffic, without a router on the desk.
-**It ranks configurations. Its absolute figures carry an error of about 15 %
-where a board could check them, and no routed figure has been checked on a
-board.**
+**It ranks configurations. On a gateway's own traffic its UDP figures are within
+about 10 % of the board and its TCP TX is about a quarter too low; no routed
+figure has been checked on a board.**
 
 ## How it works
 
@@ -41,50 +41,73 @@ tests/qemu/nat/calibrate.py VMLINUX DTB IPERF3            # --fit to fit costs.j
 
 ## Calibration
 
+Use the iperf3 the board ran, not another build of the same version: one built
+before toolchain `47102b79` contains `sync`, which the core traps. It runs about
+20 of them per UDP datagram received and 16 per datagram sent, at 1.2 us or more
+each. The model gives 48 Mbit/s of UDP RX with it and 66 without, on the same kernel.
+
 Costs, in `costs.json` (picoseconds):
 
 | Event | Cost | From |
 |---|---:|---|
 | instruction | 2.5 ns | 400 MHz |
-| cached load or store, on top | 3.7 ns | the board's spare-CPU loop, 34 ns for 8 instructions |
-| cache line, random | 254 ns | fitted (a D-cache probe on the board gave 192 ns) |
-| cache line following the last one | 72 ns | fitted |
-| D-cache line operation (DMA paths) | 146 ns | fitted |
-| store miss, write-back | 0 | the fit gives them nothing |
+| cached load or store, on top | 3.7 ns | measured: the board's spare-CPU loop, 34 ns for 8 instructions |
+| D-cache line, random | 192 ns | measured: D-cache probe |
+| D-cache line operation (DMA paths) | 14.5 ns, plus its instruction | measured: 1.6 us to flush a full-size frame before TX (95 lines, write-back included) |
+| I-cache line, random / following the last one | 269 / 83 ns | fitted; the I-cache probe gave about 200 ns for a conflicting block |
+| D-cache line following the last one | 132 ns | fitted |
+| store miss / write-back of an evicted line | 33 / 88 ns | fitted, poorly determined |
 | uncached access | 200 ns | assumed; few of them, little effect |
 
-Three costs fitted on eight figures of the Lidl gateway (6.18.68, driver 2.26,
-its I-MEM policy, `board-lidl-6.18.68.json`):
+The last three groups were fitted on 2026-12-26 on UDP RX and TX of six released
+gateway kernels (v3.10.0 to v4.9.2, 6.18 to 7.3), then frozen and compared with the
+thirteen others. The board figures are the release benches of rtl8196e-gateway
+(`PERFORMANCE.md`), three runs each, all with the same iperf3:
 
-| Case | Model | Board | Error |
-|---|---:|---:|---:|
-| TCP TX, 1 stream | 72.8 Mbit/s | 85.8 | -15 % |
-| TCP TX, 8 streams | 72.1 Mbit/s | 75.5 | -5 % |
-| UDP RX, 100 Mbit/s offered | 49.2 Mbit/s | 47.9 | +3 % |
-| UDP TX | 39.3 Mbit/s | 35.4 | +11 % |
-| CPU at 60 Mbit/s TCP RX, 1 stream | 54.7 % | 58.1 % | -6 % |
-| the same, TCP checksum bits trusted | 48.6 % | 49.2 % | -1 % |
-| CPU at 60 Mbit/s TCP RX, 8 streams | 67.7 % | 67.1 % | +1 % |
-| the same, TCP checksum bits trusted | 65.1 % | 63.3 % | +3 % |
+| 13 kernels not fitted | Mean error | RMS error | Worst | Correlation |
+|---|---:|---:|---:|---:|
+| UDP RX, 100 Mbit/s offered | +1 % | 4 % | 6.5 % | 0.91 |
+| UDP RX, former costs | -22 % | 22 % | 31 % | 0.93 |
+| UDP TX | -2 % | 3 % | 6 % | 0.84 |
+| UDP TX, former costs | +2 % | 3 % | 8 % | 0.81 |
 
-Not fitted:
+Other checks, none of them fitted, on 6.18.68 (gateway v4.9.1):
 
 | Case | Model | Board |
 |---|---:|---:|
-| TCP RX, 1 stream (wire limit) | 93.8 Mbit/s | 93.4 |
-| TCP RX, 8 streams | 90.5 Mbit/s | 93.4 |
-| 7.3.9: TCP TX / UDP RX / UDP TX / TCP RX | 72.8 / 51.0 / 40.3 / 93.2 | 88.7 / 47.9 / 35.7 / 93.6 |
-| TCP TX gained by the I-MEM policy | +16 % | about +16 % (gateway v4.0.0 to v4.2.0, which changed more than that) |
+| CPU at 60 Mbit/s TCP RX, 1 stream / 8 streams | 57 / 70 % | 58 / 67 % |
+| TCP RX, 1 stream (wire limit) / 8 streams | 94.1 / 92.3 Mbit/s | 93.8 / 93.4 |
+| UDP TX, 6.18.70 against 6.18.68 | -2.4 % | -1.9 % (-3.5 to -0.4) |
+| UDP RX, 6.18.70 against 6.18.68 | -0.2 % | +1.2 % (-0.2 to +2.6) |
+| **TCP TX, 1 stream / 8 streams** | **63 / 62 Mbit/s** | **87 / 75.5** |
+
+**TCP TX is too low, and lower than with the former costs** (73 Mbit/s), whose
+errors partly made up for each other. The peer sends one ACK for two segments. With
+one for sixteen (`WIRE_ACK=16`) the model gives 74: the ACK rate of the bench host
+explains part of the gap, how much is not known until it is measured.
+
+The former costs charged 146 ns for each D-cache line operation, nine times the
+measured value. That cost had been fitted, before QEMU trapped `sync`, and hid
+other errors. UDP RX paid most: it does over 200 of these operations per datagram
+received, nearly all on lines the cache no longer holds. `--fit` now
+leaves measured costs alone.
+
+UDP RX under overload amplifies errors: every datagram offered costs CPU time,
+read or dropped, and the program only gets what is left. On the board too it moves
+more than the other cases, 47 to 49 Mbit/s from one boot to the next.
 
 The burst of eight segments per flow in `wire.py` was chosen with the same
 eight-stream figures, so those are not an independent check. With eight
 streams the model also sends about twice the ACKs the board does.
 
-The same images give the same figures, but another guest image moves them by up
-to 5 %: its files land on other pages, hence on other cache sets. Do not read
-anything into a difference of that size between two builds.
+The same images give the same figures, but another guest image moves them: its
+files land on other pages, hence on other cache sets. Eight page layouts of one
+image spread UDP RX by 0.5 % and UDP TX by 2 %; up to 5 % was seen between two
+builds. Do not read anything into a difference of that size.
 
 ## Results, 2026-12-22
+
+Computed with the former costs, not run again since.
 
 Linux 6.18.70 with driver 2.27, 6.18.68 I-MEM policy of the N302R port less
 `tcp_update_pacing_rate` (it did not fit in this configuration). Useful Mbit/s; the CPU is at
