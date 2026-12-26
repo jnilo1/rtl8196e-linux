@@ -12,13 +12,16 @@ point releases it carries; driver versions are those of the driver's own
 
 ### Changed
 
-- `tests/qemu/nat`: the cost model charges a D-cache line operation what a board
-  measured (17 ns, not 146), no longer loads a cache line on a store miss, and takes
-  its other memory costs from the board. The TCP peer announces a 256 KiB window
-  instead of 64. On thirteen released gateway kernels, the RMS error of UDP RX goes
-  from 22 to 4 %; UDP TX stays at 3 %, TCP TX is at 3.5 %. `costs.json` has a new
-  key, `strand`. Predictions made with the former model do not compare with new ones.
-- `calibrate.py --fit` moves only the I-cache costs; the others were measured.
+- `tests/qemu/nat`: the cost model takes its memory and pipeline costs from probes run
+  on a board, and fits none on throughput. It gains the pipeline stalls, the SDRAM
+  rows and banks, the write buffer and the bus time of the Ethernet DMA; a store miss
+  no longer loads a cache line, and the I-cache is indexed by the physical address. The
+  TCP peer announces a 256 KiB window instead of 64. On nineteen released gateway
+  kernels the RMS error is 3 % for TCP TX, 2 % for UDP TX and 4 % for UDP RX (22 %
+  before). The keys of `costs.json` change. Predictions made with the former model do
+  not compare with new ones.
+- `calibrate.py` only compares: `--fit` is gone, and the `fit` list of a board file is
+  no longer read.
 
 ### Fixed
 

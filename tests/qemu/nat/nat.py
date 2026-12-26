@@ -133,7 +133,7 @@ def run(d, case, conf, vmlinux, imem=True, costs=None):
     d.mkdir(parents=True, exist_ok=True)
     gro, off = conf.split('/')
     b = Bench(d, case)
-    m = sim.Machine(d, vmlinux, sim.OUT / 'n302r.dtb', f'rdinit=/init gro={gro} off={off}',
+    m = sim.Machine(b.W, d, vmlinux, sim.OUT / 'n302r.dtb', f'rdinit=/init gro={gro} off={off}',
                     0x11, lanport=1, costs=costs, imem=imem,
                     extra=('-initrd', str(sim.OUT / 'nat.cpio')))
     b.mark = m.mark
@@ -149,7 +149,7 @@ def run(d, case, conf, vmlinux, imem=True, costs=None):
     pk = win['rx'] if 'rx' in win else win['got'] / w.MSS
     r = dict(case=case, conf=conf, win=win, counters=c, lan=b.lan.st, wan=b.wan.st,
              mbps=pk * (b.k if 'rx' in win else w.MSS) * 8e3 / win['ns'],
-             pps=pk * 1e9 / win['ns'], cpu=m.busy_ns(c) / win['ns'],
+             pps=pk * 1e9 / win['ns'], cpu=c['ps'] / 1000 / win['ns'],
              insn_per_packet=c['insn'] / max(pk, 1),
              bad=sum(h.st[k] for h in (b.lan, b.wan) for k in ('bad', 'foreign')))
     (d / 'result.json').write_text(json.dumps(r, indent=1))

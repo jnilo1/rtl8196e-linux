@@ -48,6 +48,7 @@ class Wire:
         self.n = 0
         self.out = bytearray()
         self.stop = False
+        self.on_dma = lambda received, sent: None       # bytes in and out of the guest
 
     def at(self, t, fn):
         self.n += 1
@@ -55,6 +56,7 @@ class Wire:
 
     def send(self, port, frame):
         self.out += HDR.pack(ord('F'), port, len(frame), 0, self.now) + frame
+        self.on_dma(len(frame), 0)
 
     def _read(self, n):
         b = self.f.read(n)
@@ -72,6 +74,8 @@ class Wire:
             except EOFError:
                 break
             self.now = max(self.now, t)
+            if typ == ord('F'):
+                self.on_dma(0, ln)
             if typ == ord('F') and port in self.hosts:
                 self.hosts[port].frame(data)
             while self.timers and self.timers[0][0] <= self.now:
