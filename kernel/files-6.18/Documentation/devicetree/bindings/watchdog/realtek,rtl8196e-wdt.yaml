@@ -11,10 +11,11 @@ maintainers:
 
 description: |
   The RTL8196E SoC exposes a single 32-bit Watchdog Timer Control
-  Register (WDTCNR) at sysc + 0x311C. The driver decodes WDIND for
-  reset-cause reporting, OVSEL[3:0] for bucket selection, and uses
-  WDTCLR for the kick. See the RTL8196E-CG datasheet table 27 for
-  the full layout. CDBR is shared with Timer0 and Timer1; at the current
+  Register (WDTCNR) at sysc + 0x311C. The driver uses OVSEL[3:0] for bucket
+  selection and WDTCLR for the kick. See the RTL8196E-CG datasheet
+  table 27 for the full layout. WDIND, the reset indicator of that
+  table, stays clear on the chip: the reset cause comes from bit 23 of
+  the strap register, through realtek,syscon. CDBR is shared with Timer0 and Timer1; at the current
   25 kHz tick the maximum 2^24 overflow bucket is about 671 seconds.
 
 allOf:
@@ -29,6 +30,13 @@ properties:
     description: |
       The 32-bit WDTCNR register. Address is the offset within the
       RTL8196E system controller block (sysc + 0x311C).
+
+  realtek,syscon:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: |
+      The system controller, whose strap register (offset 0x08) holds the
+      reset cause in bit 23. Without it the driver reports the cause as
+      unknown.
 
   timeout-sec: true
 
@@ -48,5 +56,6 @@ examples:
             compatible = "realtek,rtl8196e-wdt";
             reg = <0x311c 0x4>;
             timeout-sec = <1>;
+            realtek,syscon = <&sysc>;
         };
     };
