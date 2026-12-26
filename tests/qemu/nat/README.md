@@ -3,8 +3,8 @@
 `tests/qemu` checks that the Ethernet driver works. This bench estimates how
 fast the kernel routes: NAT throughput and CPU use by GRO mode, software flow
 offload, I-MEM policy and kind of traffic, without a router on the desk.
-**It ranks configurations. Its absolute figures carry an error of about 15 %
-where a board could check them, and no routed figure has been checked on a
+**It ranks configurations. On a gateway's own traffic, its UDP and one-stream TCP
+figures are within about 7 % of the board; no routed figure has been checked on a
 board.**
 
 ## How it works
@@ -41,50 +41,103 @@ tests/qemu/nat/calibrate.py VMLINUX DTB IPERF3            # --fit to fit costs.j
 
 ## Calibration
 
+Use the iperf3 the board ran, not another build of the same version: one built
+before toolchain `47102b79` contains `sync`, which the core traps. It runs about
+20 of them per UDP datagram received and 16 per datagram sent, at 1.2 us or more
+each. On the same kernel a board gives 47 Mbit/s of UDP RX with it and 70 without.
+
 Costs, in `costs.json` (picoseconds):
 
 | Event | Cost | From |
 |---|---:|---|
 | instruction | 2.5 ns | 400 MHz |
-| cached load or store, on top | 3.7 ns | the board's spare-CPU loop, 34 ns for 8 instructions |
-| cache line, random | 254 ns | fitted (a D-cache probe on the board gave 192 ns) |
-| cache line following the last one | 72 ns | fitted |
-| D-cache line operation (DMA paths) | 146 ns | fitted |
-| store miss, write-back | 0 | the fit gives them nothing |
+| cached load or store, on top | 3.7 ns | measured: the board's spare-CPU loop, 34 ns for 8 instructions |
+| D-cache line loaded, random / following the last one | 195 / 135 ns | measured 2026-12-26: 209 and 145 ns with the loop |
+| store that misses, following the last one / elsewhere | 8.2 / 69 ns a word | measured 2026-12-26: 15 ns a word and 85 ns with the loop |
+| write-back of an evicted line | 40 ns | measured 2026-12-26, 30 to 65 from one run to the next |
+| D-cache line operation (DMA paths) | 14.5 ns, plus its instruction | measured: 1.6 us to flush a full-size frame before TX (95 lines, write-back included) |
+| I-cache line, random / following the last one | 269 / 83 ns | fitted; the I-cache probe gave about 200 ns for a conflicting block |
 | uncached access | 200 ns | assumed; few of them, little effect |
 
-Three costs fitted on eight figures of the Lidl gateway (6.18.68, driver 2.26,
-its I-MEM policy, `board-lidl-6.18.68.json`):
+A store that misses does not load the line (measured: a load of the line just
+stored to costs a whole miss, 209 ns). So a copy leaves its destination out of
+the cache, and nearly every line the DMA paths flush is already gone.
 
-| Case | Model | Board | Error |
-|---|---:|---:|---:|
-| TCP TX, 1 stream | 72.8 Mbit/s | 85.8 | -15 % |
-| TCP TX, 8 streams | 72.1 Mbit/s | 75.5 | -5 % |
-| UDP RX, 100 Mbit/s offered | 49.2 Mbit/s | 47.9 | +3 % |
-| UDP TX | 39.3 Mbit/s | 35.4 | +11 % |
-| CPU at 60 Mbit/s TCP RX, 1 stream | 54.7 % | 58.1 % | -6 % |
-| the same, TCP checksum bits trusted | 48.6 % | 49.2 % | -1 % |
-| CPU at 60 Mbit/s TCP RX, 8 streams | 67.7 % | 67.1 % | +1 % |
-| the same, TCP checksum bits trusted | 65.1 % | 63.3 % | +3 % |
+The I-cache costs were fitted on 2026-12-26 on UDP RX and TX of six released gateway
+kernels (v3.10.0 to v4.9.2, 6.18 to 7.3); `--fit` moves no other. The other costs
+come from the board, not from these figures. The thirteen other kernels, against
+the release benches of rtl8196e-gateway (`PERFORMANCE.md`), three runs each, all
+with the same iperf3:
 
-Not fitted:
+| 13 kernels not fitted | Mean error | RMS error | Worst | Correlation |
+|---|---:|---:|---:|---:|
+| UDP RX, 100 Mbit/s offered | 0 % | 4 % | 7 % | 0.92 |
+| UDP TX | 0 % | 3 % | 7 % | 0.77 |
+| TCP TX | -3 % | 3.5 % | 4.5 % | 0.97 |
+| UDP RX, costs before 2026-12-26 | -22 % | 22 % | 31 % | 0.93 |
+| UDP TX, costs before 2026-12-26 | +2 % | 3 % | 8 % | 0.81 |
+
+6.18.70 (gateway v4.9.2) with both builds of iperf3 3.18, one board, one boot,
+2026-12-26, means of four runs of 20 s:
 
 | Case | Model | Board |
 |---|---:|---:|
-| TCP RX, 1 stream (wire limit) | 93.8 Mbit/s | 93.4 |
-| TCP RX, 8 streams | 90.5 Mbit/s | 93.4 |
-| 7.3.9: TCP TX / UDP RX / UDP TX / TCP RX | 72.8 / 51.0 / 40.3 / 93.2 | 88.7 / 47.9 / 35.7 / 93.6 |
-| TCP TX gained by the I-MEM policy | +16 % | about +16 % (gateway v4.0.0 to v4.2.0, which changed more than that) |
+| UDP RX, iperf3 with `sync` | 47.2 Mbit/s | 47.1 |
+| UDP RX, iperf3 without `sync` | 68.4 Mbit/s | 70.3 |
+| UDP TX, iperf3 with `sync` | 34.4 Mbit/s | 34.9 |
+| UDP TX, iperf3 without `sync` | 38.5 Mbit/s | 38.8 |
+
+An earlier set of costs had predicted these four within 4 % before they were
+measured. There too the loss of UDP RX was all at the socket (`RcvbufErrors`), none
+in the driver, as in the model.
+
+Other checks, none of them fitted, on 6.18.68 (gateway v4.9.1):
+
+| Case | Model | Board |
+|---|---:|---:|
+| CPU at 60 Mbit/s TCP RX, 1 stream / 8 streams | 57 / 70 % | 58 / 67 % |
+| TCP RX, 1 stream (wire limit) / 8 streams | 94.4 / 93.3 Mbit/s | 93.8 / 93.4 |
+| TCP TX, 8 streams | 68 Mbit/s | 75.5 |
+
+**TCP TX depends on the receive window of the peer.** `wire.py` announced 64 KiB; the
+guest then sent 11 segments per GSO block, where a board facing a Linux host sends
+33 to 35, and paid three times the per-block work: 66 Mbit/s instead of 84, for 87
+on the board. It now announces 256 KiB (3 MiB changes nothing more). The peer's ACK
+rate, one for two segments, is that of the bench host (measured). Eight streams
+stay 10 % low; the cause is not known.
+
+The time per function agrees too. A 250 Hz profile of the board (`profile=4`,
+I-MEM policy in place) and the model, in us per TCP segment sent:
+
+| | Model | Board |
+|---|---:|---:|
+| copy from user / copy with checksum | 25.7 / 26.4 | 30.7 / 26.8 |
+| `tcp_ack` / `tcp_gso_segment` / `skb_segment` | 1.8 / 2.1 / 1.7 | 1.8 / 2.2 / 1.7 |
+| `rtl8196e_ring_tx_submit` / `_reclaim` / `start_xmit` | 1.7 / 1.9 / 1.1 | 2.1 / 1.9 / 1.2 |
+| whole segment | 138 | 133 |
+
+The timer cannot sample code that runs with interrupts off: compare the others only.
+
+Before 2026-12-26 a D-cache line operation cost 146 ns, nine times the measured
+value. It had been fitted before QEMU trapped `sync`, and hid other errors. UDP RX
+paid most: over 200 of these operations per datagram received.
+
+UDP RX under overload amplifies errors: every datagram offered costs CPU time,
+read or dropped, and the program only gets what is left. On the board too it moves
+more than the other cases, 47 to 49 Mbit/s from one boot to the next.
 
 The burst of eight segments per flow in `wire.py` was chosen with the same
 eight-stream figures, so those are not an independent check. With eight
 streams the model also sends about twice the ACKs the board does.
 
-The same images give the same figures, but another guest image moves them by up
-to 5 %: its files land on other pages, hence on other cache sets. Do not read
-anything into a difference of that size between two builds.
+The same images give the same figures, but another guest image moves them: its
+files land on other pages, hence on other cache sets. Eight page layouts of one
+image spread UDP RX by 0.5 % and UDP TX by 2 %; up to 5 % was seen between two
+builds. Do not read anything into a difference of that size.
 
 ## Results, 2026-12-22
+
+Computed with the former costs and a 64 KiB TCP window, not run again since.
 
 Linux 6.18.70 with driver 2.27, 6.18.68 I-MEM policy of the N302R port less
 `tcp_update_pacing_rate` (it did not fit in this configuration). Useful Mbit/s; the CPU is at

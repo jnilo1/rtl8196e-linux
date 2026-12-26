@@ -1,1 +1,1 @@
-{"insn": 2500, "mem": 3700, "imiss": 254000, "iseq": 72000, "dmiss": 254000, "dseq": 72000, "store": 0, "wback": 0, "unc": 200000, "cop": 146000}
+{"insn": 2500, "mem": 3700, "imiss": 269000, "iseq": 83000, "dmiss": 195000, "dseq": 135000, "store": 8200, "strand": 69000, "wback": 40000, "unc": 200000, "cop": 14500}

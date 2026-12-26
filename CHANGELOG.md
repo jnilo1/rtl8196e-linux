@@ -10,6 +10,16 @@ point releases it carries; driver versions are those of the driver's own
 
 ## [Unreleased]
 
+### Changed
+
+- `tests/qemu/nat`: the cost model charges a D-cache line operation what a board
+  measured (17 ns, not 146), no longer loads a cache line on a store miss, and takes
+  its other memory costs from the board. The TCP peer announces a 256 KiB window
+  instead of 64. On thirteen released gateway kernels, the RMS error of UDP RX goes
+  from 22 to 4 %; UDP TX stays at 3 %, TCP TX is at 3.5 %. `costs.json` has a new
+  key, `strand`. Predictions made with the former model do not compare with new ones.
+- `calibrate.py --fit` moves only the I-cache costs; the others were measured.
+
 ### Fixed
 
 - Kernel watch: a kernel bump that failed before trying the patches was never
