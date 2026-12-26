@@ -11,7 +11,7 @@
 | **Last audit pass** | 2026-07-29 — A1, production-rewrite audit |
 | **Last fully audited baseline** | v1.12 |
 | **Post-baseline changes** | v1.13: the `last reset:` line reads strap bit 23 (WDT-011). Not covered by an audit pass |
-| **Validation state** | build passed; 2026-07-30 target panic/reset/one-shot test passed 10/10 (v1.12). v1.13 has not run on a board |
+| **Validation state** | build passed; 2026-07-30 target panic/reset/one-shot test passed 10/10 (v1.12). v1.13: right line after a reboot on the target gateway, 2026-12-26; not yet seen after a power-on |
 | **Maintained kernels** | Linux 6.18 and 7.3, identical source |
 | **Current finding registry** | findings closed, legacy IDs and residual constraints below |
 | **DT dependency** | dedicated `watchdog-crash@1ffd000`, `no-map` |

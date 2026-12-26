@@ -375,8 +375,9 @@ The same Lidl gateway, powered on twice on 2026-12-26 [board]:
   the same model. Of the maintainer's three at 400 MHz, two follow a change of clock
   made by the boot loader; the third is an excerpt from an unidentified board.
 - Not every adapter does it: another user's serial capture reads 400 MHz.
-- Whether the pins are read again at a watchdog reset is not known: with the adapter
-  still connected, the field stayed at 2 [board].
+- A watchdog reset or a reboot does not read the pins again: powered on without the
+  adapter, the board kept 400 MHz through three reboots after the adapter was plugged
+  back in [board]. So connect it once the board is on.
 - The boot loader's "CPU: 400MHz" banner is a fixed text. Read the `BOOTSTRAP` line.
 
 **Before a timing or a throughput test, power the board on without the adapter and
@@ -452,7 +453,8 @@ Polled, 4 bytes at a time in this port; no DMA. The divider is an even value fro
 to 16, of the DRAM clock: each step of 2 adds 411.5 ns to a read of 4 bytes, two more
 periods for each of 32 bits at 155.5 MHz [board]. A read also costs about 130 ns
 whatever the divider. The port divides by 6, 25.9 MHz. Up to `spi-rtl819x` v1.3 it
-took the parent for 200 MHz and divided by 8, 19.4 MHz.
+took the parent for 200 MHz and divided by 8, 19.4 MHz. The whole flash of a Lidl
+gateway reads the same at both speeds [board].
 
 ### Ethernet
 
