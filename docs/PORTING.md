@@ -26,6 +26,9 @@ Check that these still hold on the new line before rebasing anything:
   belongs in `cpu-r3k-probe.c`. Without it `__cpu_name` stays NULL, `BUG_ON` fires
   while the exception vector is still the boot ROM's (BEV=1), and the kernel loops
   silently right after the bootloader's "Now, booting the kernel...".
+  Keep the probe case conditional on `CPU_RLX4181`, which also builds the
+  Lexra cache backend. Full TLB flushes read CP0 Wired on RLX4181 and start
+  at entry 8 on classic R3000.
 - No `tlbex.c` patch: mainline defines `cpu_has_3kex` as `!cpu_has_4kex`, and
   `cpu-feature-overrides.h` sets `cpu_has_4kex` to 0, so RLX4181 takes
   `build_r3000_tlb_refill_handler()`.
