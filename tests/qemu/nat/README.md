@@ -115,16 +115,16 @@ Other checks, none of them fitted, on 6.18.68 (gateway v4.9.1):
 
 | Case | Model | Board |
 |---|---:|---:|
-| CPU at 60 Mbit/s TCP RX, 1 stream / 8 streams | 57 / 70 % | 58 / 67 % |
-| TCP RX, 1 stream (wire limit) / 8 streams | 94.1 / 90.5 Mbit/s | 93.8 / 93.4 |
-| TCP TX, 8 streams | 71 Mbit/s | 75.5 |
+| CPU at 60 Mbit/s TCP RX, 1 stream / 8 streams | 58 / 70 % | 58 / 67 % |
+| TCP RX, 1 stream (wire limit) / 8 streams | 94.3 / 86.7 Mbit/s | 93.8 / 93.4 |
+| TCP TX, 8 streams | 70 Mbit/s | 75.5 |
 
 **TCP TX depends on the receive window of the peer.** `wire.py` announced 64 KiB; the
 guest then sent 11 segments per GSO block, where a board facing a Linux host sends
 33 to 35, and paid three times the per-block work: 66 Mbit/s instead of 84, for 87
 on the board. It now announces 256 KiB (3 MiB changes nothing more). The peer's ACK
 rate, one for two segments, is that of the bench host (measured). Eight streams
-stay 6 % low; the cause is not known.
+stay 7 % low both ways; the cause is not known. The model before gave 93.3 for RX.
 
 Known gap: the board spends 30.7 us per TCP segment in `__raw_copy_from_user`, the model
 less. The same loop run from user space on the board costs what the model says, so
@@ -147,35 +147,35 @@ program lands on one half of the I-cache or the other. One kernel gave 46.2 to 4
 Mbit/s of UDP RX over eight layouts; most hardly move. Do not read anything into a
 difference of that size, on one layout, for the board or the model.
 
-## Results, 2026-12-22
+## Results, 2026-12-26
 
-Computed with the first costs and a 64 KiB TCP window, not run again since.
-
-Linux 6.18.70 with driver 2.27, 6.18.68 I-MEM policy of the N302R port less
-`tcp_update_pacing_rate` (it did not fit in this configuration). Useful Mbit/s; the CPU is at
-100 % except where noted.
+Linux 6.18.71 with driver 2.27, 6.18.68 I-MEM policy of the N302R port less
+`tcp_update_pacing_rate` (it did not fit in this configuration). Useful Mbit/s; the
+CPU is at 98 % or more except where noted. `*`: the guest dropped segments and TCP sent
+more than 20 again.
 
 | Traffic | GRO on (default) | GRO off | GRO list | offload, GRO on | offload, GRO off | offload, GRO list |
 |---|---:|---:|---:|---:|---:|---:|
-| TCP, WAN to LAN | 23.1 | 24.6 | 26.6 | 48.3 | **69.4** | 58.5 |
-| TCP, LAN to WAN | 26.1 | 22.0 | 29.4 | 48.7 | **67.3** | 59.1 |
-| TCP, 8 flows, WAN to LAN | 24.9 | 24.4 | 28.7 | 47.4 | **69.9** | 56.4 |
-| TCP, 8 flows, LAN to WAN | 28.6 | 23.1 | 30.7 | 45.9 | **68.1** | 57.2 |
-| TCP, both ways, total | 24.4 | 24.0 | 28.7 | 50.0 | **72.0** | 61.9 |
-| UDP 1400 bytes, WAN to LAN | 47.8 | 48.8 | 47.8 | 95.5 (88 % CPU) | **95.5 (85 %)** | 95.5 (89 %) |
-| UDP 1400 bytes, LAN to WAN | 32.8 | 33.5 | 33.2 | 93.8 | **95.5 (99 %)** | 93.2 |
-| UDP 64 bytes, WAN to LAN, packets/s | 4,810 | 4,940 | 4,815 | 12,479 | **13,444** | 12,371 |
-| UDP 64 bytes, LAN to WAN, packets/s | 3,192 | 3,247 | 3,187 | 10,592 | **11,264** | 10,541 |
+| TCP, WAN to LAN | 22.8 | 20.6* (78 %) | 27.0 | 52.7 | **94.1 (84 %)** | 69.2 |
+| TCP, LAN to WAN | 26.0 | 18.9* (89 %) | 28.1* (85 %) | 54.1* | **94.1 (95 %)** | 56.1* (78 %) |
+| TCP, 8 flows, WAN to LAN | 23.5* | 26.8* | 26.9* | 50.6* | **94.1 (91 %)** | 63.4* |
+| TCP, 8 flows, LAN to WAN | 28.3* | 21.5* | 31.2* | 50.1* | **76.8*** | 63.6* |
+| TCP, both ways, total | 26.7* | 22.4* | 23.6* | 55.5 | **99.8** | 76.8* |
+| UDP 1400 bytes, WAN to LAN | 53.9 | 55.3 | 53.7 | 95.5 (56 %) | 95.5 (56 %) | 95.5 (57 %) |
+| UDP 1400 bytes, LAN to WAN | 31.6 | 32.2 | 31.5 | 95.5 (76 %) | **95.5 (70 %)** | 95.5 (76 %) |
+| UDP 64 bytes, WAN to LAN, packets/s | 5,012 | 5,152 | 4,994 | 17,385 | **19,344** | 17,327 |
+| UDP 64 bytes, LAN to WAN, packets/s | 2,894 | 2,955 | 2,894 | 12,837 | **13,829** | 12,876 |
 
-- Flow offload with GRO off is first in every row, by CPU use where the wire is
-  the limit: 2.6 to 3.0 times the default for one TCP flow.
-- Without flow offload, GRO off gains 6 % WAN to LAN and loses 16 % LAN to WAN
-  for one TCP flow: the two settings go together.
+- Flow offload with GRO off is first in every row, or level with the others: 3.6 to
+  4.1 times the default for one TCP flow, on the wire limit.
+- Without flow offload, the three GRO modes are too close to rank for TCP. A case that
+  loses segments depends on when they are lost: with the model before, GRO off gave 21.9
+  and 23.1 for one flow, not 20.6 and 18.9.
+- That model, on the same images, also put offload with GRO off first or level
+  wherever it gave a figure.
 - With the policy's code fetched through the I-cache instead (`--no-imem`),
-  one TCP flow loses 11 to 19 %.
-- Another set of costs (random line 200 ns, following line 90 ns, cache
-  operation 120 ns) moves the figures by 3 to 16 % and keeps offload with GRO
-  off first.
+  offload with GRO off falls to 74.7 Mbit/s WAN to LAN and 60.1 LAN to WAN for one
+  TCP flow, and offload with GRO on to 42.2 and 44.9.
 
 ## Limits
 

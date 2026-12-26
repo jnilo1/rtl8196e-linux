@@ -125,7 +125,8 @@ class Bench:
         self.win = {k: c[k] - self.c0[k] for k in c}
         self.win['ns'] = self.W.now - self.t1
         self.stopped = True
-        self.W.at(self.W.now + 20 * w.MS, lambda: setattr(self.W, 'stop', True))
+        # the plugin sees the mark only when the guest runs: leave an idle one the time
+        self.W.at(self.W.now + 300 * w.MS, lambda: setattr(self.W, 'stop', True))
 
 
 def run(d, case, conf, vmlinux, imem=True, costs=None):

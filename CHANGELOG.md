@@ -25,6 +25,8 @@ point releases it carries; driver versions are those of the driver's own
 
 ### Fixed
 
+- `tests/qemu/nat`: `build.sh` could stop without a message (status 141), and `nat.py`
+  could find no measurement for a guest left idle at the end of its run.
 - Kernel watch: a kernel bump that failed before trying the patches was never
   started again for that release, and only a red workflow run showed it. The
   watch now starts the bump once kernel.org's `sha256sums.asc` names the
