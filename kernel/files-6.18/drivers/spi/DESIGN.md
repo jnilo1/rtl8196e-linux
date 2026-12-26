@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Last updated** | 2026-12-04 |
-| **Driver version** | 1.3 |
+| **Last updated** | 2026-12-26 |
+| **Driver version** | 1.4 |
 | **Maintained kernels** | Linux 6.18 and 7.3, identical source |
 
 Architecture companion to [`AUDIT.md`](AUDIT.md). This driver is the sole
@@ -28,9 +28,10 @@ transfer clocks. Empirically validated by every boot since v3.0.
 
 ## 2. Hardware model
 
-Three registers at `spi@1200`. The driver takes the 200 MHz LX bus clock as the
-parent; the controller really divides the DRAM clock, 155.5 MHz as measured on a
-Lidl gateway (`docs/ARCHITECTURE.md`, "SPI flash"):
+Three registers at `spi@1200`. The parent clock is the DRAM clock (`dramclk` in
+`rtl819x.dtsi`): 156.25 MHz by the strap, 155.5 as measured on a Lidl gateway
+(`docs/ARCHITECTURE.md`, "SPI flash"). Up to v1.3 the driver took the 200 MHz LX
+bus for it:
 
 | Register | Offset | Contents |
 |---|---|---|
@@ -39,9 +40,11 @@ Lidl gateway (`docs/ARCHITECTURE.md`, "SPI flash"):
 | DATA | 0x0c | read = clock in N bytes, write = clock out N bytes |
 
 No IRQ, no FIFO beyond the 4-byte data register, no DMA: a pure polled
-shift register. `spi-max-frequency = 25 MHz` selects divisor 8, exact for the
-assumed 200 MHz; on the wire that is 19.4 MHz. `effective_speed_hz` is too high in
-the same ratio.
+shift register. `spi-max-frequency` is 26,041,667 Hz, the parent divided by 6 and
+rounded up, so divisor 6 is taken: 25.9 MHz on the wire. Up to v1.3 it was 25 MHz
+with divisor 8, 19.4 MHz on the wire. The rate reported by the driver follows the
+nominal 156.25 MHz. The strap of the Sengled board has not been read: with a faster
+DRAM clock, its flash clock is higher in proportion.
 
 ## 3. Transfer model
 
@@ -88,7 +91,7 @@ value once.
 ## 5. Consumers
 
 ```
-spi-rtl819x ← spi core ← jedec,spi-nor (flash@0, 25 MHz)
+spi-rtl819x ← spi core ← jedec,spi-nor (flash@0, 26 MHz)
                             └── mtd fixed-partitions:
                                 boot+cfg (128 KB, read-only)
                                 linux    (1.9 MB, kernel)

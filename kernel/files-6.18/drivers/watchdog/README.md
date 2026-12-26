@@ -43,6 +43,12 @@ continues to operate.
 At probe, a valid record is emitted as one `previous panic:` dmesg line and
 then cleared. Older record formats are discarded rather than decoded.
 
+## Reset cause
+
+`last reset: power-on` or `last reset: watchdog timeout or reboot`, from the
+strap register. A reboot resets the chip through the watchdog, hence the single
+wording for both.
+
 ## Quick checks
 
 ```sh
@@ -52,7 +58,7 @@ cat /sys/class/watchdog/watchdog0/timeout
 ls -l /dev/watchdog
 ```
 
-The expected probe line identifies driver v1.12, its configured timeout, and
+The expected probe line identifies driver v1.13, its configured timeout, and
 whether `nowayout` is active.
 
 For implementation and audit rationale, see [`DESIGN.md`](DESIGN.md) and

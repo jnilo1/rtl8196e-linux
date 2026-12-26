@@ -74,6 +74,16 @@
 		clock-frequency = <200000000>;  /* LX bus clock: 200 MHz on RTL8196E */
 	};
 
+	/* DRAM clock, which also feeds the SPI flash controller. 156.25 MHz
+	 * for DRAM clock field 0 of the strap register (bits 12:10), as on the
+	 * Lidl board; a board that straps another value overrides it.
+	 */
+	dramclk: dramclk {
+		#clock-cells = <0>;
+		compatible = "fixed-clock";
+		clock-frequency = <156250000>;
+	};
+
 	soc {
 		compatible = "simple-bus";
 		#address-cells = <1>;
@@ -185,6 +195,7 @@
 			 * BusyBox S25watchdog kicks every 30 s (-t 30).
 			 */
 			timeout-sec = <60>;
+			realtek,syscon = <&sysc>;	/* reset cause: strap bit 23 */
 		};
 
 		gpio0: gpio-controller@3500 {
@@ -201,7 +212,7 @@
 			reg = <0x00001200 0x10>;
 			#address-cells = <1>;
 			#size-cells = <0>;
-			clocks = <&busclk>;
+			clocks = <&dramclk>;
 			status = "disabled";
 		};
 
