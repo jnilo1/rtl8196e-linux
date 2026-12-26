@@ -98,6 +98,8 @@ def run(d, case, vmlinux, dtb, costs, imem):
     if case == 'udp-rx':                # what the server read, not what the wire carried
         s = res['streams'][0]
         return s['bytes'] * 8 / s['end_time'] / 1e6
+    if not (win['got'] or win['sent']):
+        raise RuntimeError('no traffic in the measured window')
     return (win['got'] or win['sent']) * 8e3 / win['ns']
 
 
@@ -105,7 +107,7 @@ def job(a):
     try:
         return run(*a)
     except Exception as e:
-        print(f'{a[1]}: {e!r}', file=sys.stderr)
+        print(f'{a[0]}: {e!r}', file=sys.stderr)
         return None
 
 

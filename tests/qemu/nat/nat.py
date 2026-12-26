@@ -150,6 +150,8 @@ def run(d, case, conf, vmlinux, imem=True, costs=None):
         raise RuntimeError(f'{case} {conf}: no measurement, see {d}/console')
     win = b.win
     pk = win['rx'] if 'rx' in win else win['got'] / w.MSS
+    if not pk:
+        raise RuntimeError(f'{case} {conf}: no traffic in the measured window, see {d}/console')
     r = dict(case=case, conf=conf, win=win, counters=c, lan=b.lan.st, wan=b.wan.st,
              mbps=pk * (b.k if 'rx' in win else w.MSS) * 8e3 / win['ns'],
              pps=pk * 1e9 / win['ns'], cpu=c['ps'] / 1000 / win['ns'],
