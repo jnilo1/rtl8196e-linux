@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Run the rtl8196e machine on the clock of the cost model."""
 import json
+import mmap
 import os
 import re
-import struct
 import subprocess
 from pathlib import Path
 
@@ -26,14 +26,14 @@ def imem_window(vmlinux):
 class Machine:
     """One QEMU on a wire. mark() closes a counting interval of the plugin."""
 
-    def __init__(self, d, vmlinux, dtb, append, wire_ports, lanport=4, costs=None,
+    def __init__(self, wire, d, vmlinux, dtb, append, wire_ports, lanport=4, costs=None,
                  imem=True, extra=(), machine=''):
         self.d = Path(d)
         self.costs = costs or COSTS
-        self.n = 0
-        self.ctl = open(self.d / 'ctl', 'w+b')
-        self.ctl.write(bytes(4))
-        self.ctl.flush()
+        (self.d / 'ctl').write_bytes(bytes(12))
+        with open(self.d / 'ctl', 'r+b') as f:      # see cost.c
+            self.ctl = memoryview(mmap.mmap(f.fileno(), 12)).cast('I')
+        wire.on_dma = self.dma
         plugin = f'{OUT}/cost.so,' + ','.join(f'{k}={v}' for k, v in self.costs.items())
         if imem:
             plugin += f',imem={imem_window(vmlinux)}'
@@ -48,10 +48,11 @@ class Machine:
             stdin=subprocess.DEVNULL, stderr=open(self.d / 'qemu.err', 'w'))
 
     def mark(self):
-        self.n += 1
-        self.ctl.seek(0)
-        self.ctl.write(struct.pack('=I', self.n))
-        self.ctl.flush()
+        self.ctl[0] += 1
+
+    def dma(self, received, sent):
+        self.ctl[1] = self.ctl[1] + received & 0xffffffff
+        self.ctl[2] = self.ctl[2] + sent & 0xffffffff
 
     def stop(self):
         self.proc.terminate()
@@ -61,12 +62,3 @@ class Machine:
         iv = [dict((a, int(b)) for a, b in re.findall(r'(\w+) (\d+)', line[9:]))
               for line in open(self.d / 'cost.out') if line.startswith('interval ')]
         return iv[i] if len(iv) > i else None
-
-    def busy_ns(self, c):
-        """What the counters of an interval cost."""
-        k = self.costs
-        return (c['insn'] * k['insn'] + c['mem'] * k['mem'] +
-                (c['imiss'] - c['iseq']) * k['imiss'] + c['iseq'] * k['iseq'] +
-                (c['dload'] - c['dseq']) * k['dmiss'] + c['dseq'] * k['dseq'] +
-                c['dstore'] * k['store'] + c['wback'] * k['wback'] +
-                (c['uload'] + c['ustore']) * k['unc'] + c['cop'] * k['cop']) / 1000

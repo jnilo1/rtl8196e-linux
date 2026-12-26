@@ -40,7 +40,7 @@ want=$(cat "$HERE"/patches/*.patch | sha256sum)
 if [ "$(cat "$OUT/qemu.stamp" 2>/dev/null)" != "$want" ]; then
   rm -rf "$Q"
   git clone -q "$QEMU_SRC" "$Q"
-  git -C "$Q" log --format='%H %T' | awk -v t=$TREE '$2 == t { print $1; exit }' > "$OUT/base"
+  git -C "$Q" log --format='%H %T' | awk -v t=$TREE '$2 == t && !n++ { print $1 }' > "$OUT/base"
   [ -s "$OUT/base" ] || { echo "ERROR: $QEMU_SRC does not hold the tree $TREE" >&2; exit 1; }
   git -C "$Q" checkout -q --detach "$(cat "$OUT/base")"
   git -C "$Q" -c user.name=build -c user.email=build@localhost am -q "$HERE"/patches/*.patch

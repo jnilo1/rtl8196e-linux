@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Compare the cost model with a board, and fit it.
+"""Compare the cost model with a board.
 
-  calibrate.py [--fit] [--costs FILE] [--no-imem] VMLINUX DTB IPERF3 [BOARD.json]
+  calibrate.py [--costs FILE] [--no-imem] VMLINUX DTB IPERF3 [BOARD.json]
 
 VMLINUX, DTB and IPERF3 are those the board ran (a firmware's kernel, booted
 here from a flash image with a small root file system around its iperf3), and
@@ -31,9 +31,6 @@ CASES = {
     'cpu-rx8-trust': (dict(streams=8, rate=7.5e6), '1', '1'),
     'idle': (None, '', '2'),
 }
-# Only the I-cache costs are fitted: the others were measured on a board. A
-# free cop once went to nine times its measured value to make up for another error.
-FREE = {'imiss': ('imiss',), 'iseq': ('iseq',)}
 
 
 def flash(iperf3):
@@ -85,7 +82,7 @@ def run(d, case, vmlinux, dtb, costs, imem):
                            on_end=end, **opts)
         W.at(W.now + 20 * w.SEC, end)
     host.on_ping = ready
-    m = sim.Machine(d, vmlinux, dtb, 'root=/dev/mtdblock2 rootfstype=squashfs' +
+    m = sim.Machine(W, d, vmlinux, dtb, 'root=/dev/mtdblock2 rootfstype=squashfs' +
                     (f' trust={trust}' if trust else '') + (f' soak={soak}' if soak else ''),
                     0x10, costs=costs, imem=imem, machine=f',flash={d}/flash.bin')
     try:
@@ -110,27 +107,13 @@ def job(a):
         return None
 
 
-def sweep(ex, tag, a, costs):
-    r = dict(zip(CASES, ex.map(job, [(f'{sim.OUT}/runs/cal-{tag}/{c}', c, a.vmlinux, a.dtb, costs,
+def sweep(ex, a, costs):
+    r = dict(zip(CASES, ex.map(job, [(f'{sim.OUT}/runs/cal/{c}', c, a.vmlinux, a.dtb, costs,
                                       not a.no_imem) for c in CASES])))
     for c in r:
         if c.startswith('cpu') and r[c] is not None and r['idle']:
             r[c] = 100 * (1 - r[c] / r['idle'])
     return r
-
-
-def solve(J, r, lam):
-    n = len(J[0])
-    A = [[sum(j[a] * j[b] for j in J) + (lam if a == b else 0) for b in range(n)] +
-         [-sum(j[a] * q for j, q in zip(J, r))] for a in range(n)]
-    for i in range(n):
-        p = max(range(i, n), key=lambda k: abs(A[k][i]))
-        A[i], A[p] = A[p], A[i]
-        for k in range(n):
-            if k != i:
-                f = A[k][i] / A[i][i]
-                A[k] = [x - f * y for x, y in zip(A[k], A[i])]
-    return [A[i][n] / A[i][i] for i in range(n)]
 
 
 def main():
@@ -140,40 +123,22 @@ def main():
     ap.add_argument('dtb')
     ap.add_argument('iperf3')
     ap.add_argument('board', nargs='?', default=str(sim.HERE / 'board-lidl-6.18.68.json'))
-    ap.add_argument('--fit', action='store_true')
     ap.add_argument('--costs')
     ap.add_argument('--no-imem', action='store_true')
     ap.add_argument('-j', type=int, default=max((os.cpu_count() or 2) * 3 // 4, 1))
     a = ap.parse_args()
     board = json.loads(Path(a.board).read_text())
-    want, fit = board['measured'], board['fit']
+    want = board['measured']
     costs = json.loads(Path(a.costs).read_text()) if a.costs else dict(sim.COSTS)
     flash(a.iperf3)
 
-    def err(r):
-        return [math.log(r[c] / want[c]) if r[c] else 1.0 for c in fit]
-
     with ProcessPoolExecutor(a.j) as ex:
-        for it in range(4 if a.fit else 1):
-            r = sweep(ex, str(it), a, costs)
-            e = err(r)
-            print(json.dumps(costs))
-            for c in want:
-                if r.get(c) is not None:
-                    print('  %-14s %8.1f   board %8.1f   %+5.1f %%%s' % (
-                        c, r[c], want[c], 100 * (r[c] / want[c] - 1), '' if c in fit else '   (not fitted)'))
-            print('  rms error of the fitted cases: %.1f %%' %
-                  (100 * math.sqrt(sum(x * x for x in e) / len(e))), flush=True)
-            if not a.fit or it == 3:
-                break
-            J = [[0] * len(FREE) for _ in fit]
-            for i, (name, keys) in enumerate(FREE.items()):
-                c2 = dict(costs, **{k: costs[k] + 30000 for k in keys})
-                for q, (x, y) in enumerate(zip(err(sweep(ex, f'{it}{name}', a, c2)), e)):
-                    J[q][i] = (x - y) * 50 / 30
-            for keys, x in zip(FREE.values(), solve(J, e, .02)):
-                for k in keys:
-                    costs[k] = max(0, int(costs[k] + 1000 * max(-80, min(80, 50 * x))))
+        r = sweep(ex, a, costs)
+    e = {c: r[c] / want[c] - 1 for c in want if r.get(c) is not None}
+    for c in e:
+        print('  %-14s %8.1f   board %8.1f   %+5.1f %%' % (c, r[c], want[c], 100 * e[c]))
+    if e:
+        print('  rms error: %.1f %%' % (100 * math.sqrt(sum(x * x for x in e.values()) / len(e))))
     return 0 if all(v is not None for v in r.values()) else 1
 
 
