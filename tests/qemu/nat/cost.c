@@ -4,14 +4,17 @@
  * that follows it.
  *
  * It counts instructions, models the L1 caches (I$ 16 KiB and D$ 8 KiB, both
- * 2-way, 16-byte lines, LRU; I-MEM fetches bypass the I$) and prices them:
+ * 2-way, 16-byte lines, LRU; I-MEM fetches bypass the I$) and prices them. The D$
+ * does not allocate on a store miss: the word goes to memory, at store= when it
+ * follows the previous one and strand= otherwise (measured, README.md).
  *
  *   time = insn * I + mem * M + imiss * IM + dmiss * DM + writeback * WB + uncached * U
  *
  * Under -icount shift=0 an instruction is 1 ns; the plugin adds the rest with
  * qemu_plugin_update_ns() every few microseconds (needs patches/0001).
  *
- * Arguments (picoseconds): insn= mem= imiss= dmiss= wback= unc=
+ * Arguments (picoseconds): insn= mem= imiss= iseq= dmiss= dseq= store= strand=
+ *   wback= cop= unc=
  *   imem=LO-HI  addresses fetched from the I-MEM (hex, __iram-__iram_window_end)
  *   ctl=FILE    4-byte shared counter; each change closes an interval
  *   out=FILE    one block per interval: totals, then TB and memory-op counts
@@ -39,6 +42,8 @@ static Set ic[512], dc[256];
 static uint32_t lru, imem_lo, imem_hi, cctl;
 static uint64_t p_insn = 2500, p_imiss = 192000, p_iseq = 192000, p_dmiss = 192000, p_dseq = 192000, p_store, p_cop,
                 p_mem, p_wback, p_unc = 192000;
+static uint64_t p_strand;
+static uint64_t last_st = EMPTY;     /* line of the last store miss, if nothing missed since */
 static uint64_t pend, stalled_ps;
 static struct { uint64_t insn, user, mem, imem, imiss, iseq, dload, dseq, dstore, wback, uload, ustore, cop; } c;
 static const void *tctl;
@@ -48,7 +53,8 @@ static FILE *out;
 static struct qemu_plugin_register *gpr[32];
 static GByteArray *rb;
 
-/* Returns 1 on a miss; *wb is set when a dirty line is evicted. */
+/* Returns 1 on a miss; *wb is set when a dirty line is evicted. A store miss
+ * leaves the cache as it is. */
 static int look(Set *s, uint64_t t, bool store, bool *wb)
 {
     int v;
@@ -61,11 +67,14 @@ static int look(Set *s, uint64_t t, bool store, bool *wb)
             return 0;
         }
     }
+    if (store) {
+        return 1;
+    }
     v = s->tag[0] == EMPTY ? 0 : s->tag[1] == EMPTY ? 1 : s->st[0] <= s->st[1] ? 0 : 1;
     *wb = s->tag[v] != EMPTY && s->dirty[v];
     s->tag[v] = t;
     s->st[v] = lru;
-    s->dirty[v] = store;
+    s->dirty[v] = false;
     return 1;
 }
 
@@ -109,6 +118,7 @@ static void tb_ex(unsigned cpu, void *u)
         for (uint32_t i = 0; i < t->nl; i++) {
             if (look(&ic[t->l[i] & 511], t->l[i], false, &wb)) {
                 miss++;
+                last_st = EMPTY;
                 seq += t->l[i] == last + 1;
                 last = t->l[i];
             }
@@ -157,7 +167,8 @@ static void mem(unsigned cpu, qemu_plugin_meminfo_t info, uint64_t va, void *u)
         pend += wb ? p_wback : 0;
         if (store) {
             c.dstore++;
-            pend += p_store;
+            pend += p == last_st || p == last_st + 1 ? p_store : p_strand;
+            last_st = p;
         } else {
             static uint64_t last[4];
             static unsigned n;
@@ -173,6 +184,7 @@ static void mem(unsigned cpu, qemu_plugin_meminfo_t info, uint64_t va, void *u)
             if (!seq) {
                 last[n++ & 3] = p;
             }
+            last_st = EMPTY;
             c.dload++;
             c.dseq += seq;
             pend += seq ? p_dseq : p_dmiss;
@@ -328,6 +340,7 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
                           !strcmp(argv[i], "iseq") ? &p_iseq :
                           !strcmp(argv[i], "dseq") ? &p_dseq :
                           !strcmp(argv[i], "store") ? &p_store :
+                          !strcmp(argv[i], "strand") ? &p_strand :
                           !strcmp(argv[i], "cop") ? &p_cop :
                           !strcmp(argv[i], "wback") ? &p_wback :
                           !strcmp(argv[i], "unc") ? &p_unc : NULL;

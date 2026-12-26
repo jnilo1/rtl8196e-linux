@@ -206,7 +206,7 @@ class Tcp:
         self.gen = 0
         self.on_data = self.on_open = self.on_acked = None
         self.got = self.segs = self.retx = self.ooo = 0
-        self.wscale_us, self.win = 7, 512       # 64 KiB
+        self.wscale_us, self.win = 7, 2048      # 256 KiB: 64 would cut the guest's GSO
         self.burst = []
         self.cwnd, self.ssth = 10.0, 1e9        # segments
         self.sacked, self.hole, self.recover = [], 0, 0
