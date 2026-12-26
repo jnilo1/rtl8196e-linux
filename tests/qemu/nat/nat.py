@@ -3,16 +3,18 @@
 """Throughput of a routed (masqueraded) flow, by GRO mode and flow offload.
 
   nat.py [--cases tcp1-down,...] [--confs on/0,off/1,...] [--no-imem]
-         [--costs FILE] [--vmlinux FILE] [--runs DIR] [-j N]
+         [--passes N] [--costs FILE] [--vmlinux FILE] [--runs DIR] [-j N]
 
 A configuration is GRO/offload: GRO is on (the default), off, or frag
 (rx-gro-list); offload is 1 with the software flowtable. Prints useful Mbit/s,
-the CPU used in percent, and the datagrams lost (UDP) or segments resent (TCP).
+with the standard deviation of N passes (4: see README.md, "Passes"), the CPU used in
+percent, and the datagrams lost (UDP) or segments resent (TCP); means of the passes.
 """
 import argparse
 import json
 import os
 import socket
+import statistics
 import sys
 import traceback
 from concurrent.futures import ProcessPoolExecutor
@@ -148,6 +150,8 @@ def run(d, case, conf, vmlinux, imem=True, costs=None):
         raise RuntimeError(f'{case} {conf}: no measurement, see {d}/console')
     win = b.win
     pk = win['rx'] if 'rx' in win else win['got'] / w.MSS
+    if not pk:
+        raise RuntimeError(f'{case} {conf}: no traffic in the measured window, see {d}/console')
     r = dict(case=case, conf=conf, win=win, counters=c, lan=b.lan.st, wan=b.wan.st,
              mbps=pk * (b.k if 'rx' in win else w.MSS) * 8e3 / win['ns'],
              pps=pk * 1e9 / win['ns'], cpu=c['ps'] / 1000 / win['ns'],
@@ -159,9 +163,9 @@ def run(d, case, conf, vmlinux, imem=True, costs=None):
 
 def job(a):
     try:
-        return a[:2], run(*a[2:])
+        return a[:3], run(*a[3:])
     except Exception:
-        return a[:2], traceback.format_exc(limit=1)
+        return a[:3], traceback.format_exc(limit=1)
 
 
 def main():
@@ -170,6 +174,7 @@ def main():
     ap.add_argument('--cases', default=','.join(CASES))
     ap.add_argument('--confs', default=','.join(CONFS))
     ap.add_argument('--no-imem', action='store_true', help='fetch the I-MEM code through the I$')
+    ap.add_argument('--passes', type=int, default=4)
     ap.add_argument('--costs')
     ap.add_argument('--vmlinux', default=str(sim.OUT / 'vmlinux-nat'))
     ap.add_argument('--runs', default=str(sim.OUT / 'runs'))
@@ -177,25 +182,29 @@ def main():
     a = ap.parse_args()
     cases, confs = a.cases.split(','), a.confs.split(',')
     costs = json.loads(Path(a.costs).read_text()) if a.costs else None
-    todo = [(c, f, f'{a.runs}/{c}-{f.replace("/", "-")}', c, f, a.vmlinux, not a.no_imem, costs)
-            for c in cases for f in confs]
+    todo = [(c, f, i, f'{a.runs}/{c}-{f.replace("/", "-")}.{i}', c, f, a.vmlinux, not a.no_imem,
+             sim.nudged(costs, i)) for c in cases for f in confs for i in range(a.passes)]
     with ProcessPoolExecutor(a.j) as ex:
         res = dict(ex.map(job, todo))
-    print('%-14s' % 'GRO/offload' + ''.join('%17s' % f for f in confs))
+    print('%-14s' % 'GRO/offload' + ''.join('%22s' % f for f in confs))
     rc = 0
     for c in cases:
         line = '%-14s' % c
         for f in confs:
-            r = res[c, f]
-            if isinstance(r, str):
-                print(r, file=sys.stderr)
-                line += '%17s' % 'FAILED'
+            rs = [res[c, f, i] for i in range(a.passes)]
+            failed = [r for r in rs if isinstance(r, str)]
+            if failed:
+                print(*failed, sep='\n', file=sys.stderr)
+                line += '%22s' % 'FAILED'
                 rc = 1
                 continue
-            x = r['win']
-            lost = '-%.0f%%' % (100 * (1 - x['rx'] / x['tx'])) if 'tx' in x else 'r%d' % x['retx']
-            line += '%17s' % ('%.1f %3.0f%% %s' % (r['mbps'], 100 * r['cpu'], lost))
-            if r['bad']:
+            x = {k: statistics.mean(r['win'][k] for r in rs) for k in rs[0]['win']}
+            lost = '-%.0f%%' % (100 * (1 - x['rx'] / x['tx'])) if 'tx' in x else 'r%.0f' % x['retx']
+            mbps = [r['mbps'] for r in rs]
+            line += '%22s' % ('%.1f+-%.1f %3.0f%% %s' % (
+                statistics.mean(mbps), statistics.stdev(mbps) if a.passes > 1 else 0,
+                100 * statistics.mean(r['cpu'] for r in rs), lost))
+            if any(r['bad'] for r in rs):
                 line += '!'
                 rc = 1
         print(line)

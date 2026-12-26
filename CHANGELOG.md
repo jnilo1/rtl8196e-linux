@@ -20,6 +20,10 @@ point releases it carries; driver versions are those of the driver's own
   kernels the RMS error is 3 % for TCP TX, 2 % for UDP TX and 4 % for UDP RX (22 %
   before). The keys of `costs.json` change. Predictions made with the former model do
   not compare with new ones.
+- `tests/qemu/nat`: `nat.py` and `calibrate.py` run each case four times (`--passes`), with
+  another memory layout each time, and print the mean and the standard deviation; each
+  pass has its own directory. The README says from what size a forecast change can be
+  trusted: 3 %, or 5 % for UDP RX, checked against A/B tests done on a board.
 - `docs/ARCHITECTURE.md`: open points settled by measurements on a Lidl gateway: 4
   wired TLB entries, what the I-MEM and D-MEM windows serve, where they end, what
   they do when they overlap or start off their alignment, DMA that never reaches the
