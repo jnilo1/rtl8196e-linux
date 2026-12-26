@@ -10,10 +10,11 @@ no routed figure has been checked on a board.**
 
 ## How it works
 
-- `cost.c`, a TCG plugin, counts instructions, models the pipeline stalls, the L1
+- `cost.so`, a TCG plugin (`plugins/cost.c` of
+  [rtl8196e-qemu](https://github.com/jnilo1/rtl8196e-qemu)), counts instructions, models the pipeline stalls, the L1
   caches, the I-MEM window, the write buffer and the SDRAM rows, and moves the guest
   clock by what the code costs.
-- `patches/0001` gives the switch model ports of 100 Mbit/s and a peer on a
+- `patches-wire/` of the same repository gives the switch model ports of 100 Mbit/s and a peer on a
   socket. QEMU hands it each frame with its arrival time and waits for the
   answer, so the peer lives in the guest's time: the load of the host changes
   nothing, and the same run gives the same figures to the last digit.
@@ -24,17 +25,17 @@ no routed figure has been checked on a board.**
 - `calibrate.py` boots a firmware's own kernel and iperf3, and compares with
   what the board gave.
 
-The patch stays out of `../qemu/`: the CI image and the regression tests use
-the same QEMU as before. With the patch applied and `wire=` unset, those tests
-pass unchanged on 6.18 and 7.3.
+`build.sh` builds that variant in a tree of its own, `out/qemu-src/`, from the
+revision of `../qemu.pin`: the CI image and the regression tests use the standard
+one. They pass on both, with `wire=` unset.
 
 ## Use
 
-Needs what `../README.md` lists, plus GLib headers, and `mksquashfs` for the
+Needs what `../README.md` lists, plus a C++17 compiler and zlib headers, and `mksquashfs` for the
 calibration.
 
 ```bash
-tests/qemu/build_qemu.sh && tests/qemu/build.sh
+tests/qemu/build.sh
 IMEM_POLICY=/path/to/policy.tsv tests/qemu/nat/build.sh   # without it: empty window
 tests/qemu/nat/nat.py                                     # 54 cases x 4 passes, 160 s on 16 threads
 tests/qemu/nat/nat.py --cases tcp1-down --confs on/0,off/1
@@ -120,7 +121,7 @@ probe's own loop is taken out.
 | `dmaout` | byte sent, bus time | 1.5 ns | assumed: no effect seen at 14 Mbit/s, 0 to 3.4 us per frame |
 | `io` | device register | 200 ns | assumed; few of them, little effect |
 
-Also measured, and written in `cost.c`:
+Also measured, and written in the plugin:
 
 - Both caches are 2-way LRU with lines of 16 bytes; the I-cache is indexed by the
   physical address. A line load blocks the CPU. The order of the lines and the word asked first do not matter.

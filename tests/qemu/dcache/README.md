@@ -6,17 +6,17 @@ could pay before trying one on hardware. The platform still places nothing in
 D-MEM and has no `.dram` selection mechanism; this kit only measures.
 
 Read the [QEMU kit](../README.md) first. The plugin needs the QEMU built by
-`build_qemu.sh` from this revision: patch `0008` is what lets a plugin read
-the general registers, without which `cache` and `CCTL` cannot be followed.
-It is not part of the build image.
+`build_qemu.sh`: a stock QEMU does not let a plugin read the general registers of
+this CPU, without which `cache` and `CCTL` cannot be followed. The plugin itself and
+its self-test are in [rtl8196e-qemu](https://github.com/jnilo1/rtl8196e-qemu)
+(`plugins/dcache.c`, `selftest/test_dcache.py`); `capture.py` here runs it on a kernel.
 
 ```bash
 export PATH="$PWD/x-tools/mips-lexra-linux-musl/bin:$PATH"
 kit=tests/qemu
 "$kit/build_qemu.sh"
 "$kit/build.sh"
-"$kit/dcache/build.sh"            # out/dcache.so, out/dcache-pattern.elf
-"$kit/dcache/test_dcache.py"      # the model against known miss counts
+"$kit/icache/build.sh"            # the plugins, out/dcache.so among them
 
 work=$(mktemp -d)
 for ways in 1 2 4; do "$kit/dcache/capture.py" "$work/ways-$ways" --ways $ways; done
@@ -31,15 +31,14 @@ for ways in 1 2 4; do "$kit/dcache/capture.py" "$work/ways-$ways" --ways $ways; 
 | Write policy | write-back | `c-lexra.c` |
 | Associativity | 2 ways of 4 KiB | measured: `dcache_probe.c` on a Lidl board, 2026-12-20; `ways=2` is the default, `1` and `4` stay selectable |
 | Replacement | LRU | consistent with the board (LRU or FIFO: a cyclic walk cannot tell them apart) |
-| Store miss | fills the line | assumed |
+| Store miss | goes to memory, loads no line | measured on a Lidl board, 2026-12-26 |
 | Indexing | physical | assumed |
 
 The probe read the associativity on a board as `icache_probe.c` did for the
 I-cache: a conflict step at three lines for strides of 4, 8 and 16 KiB, at
 five for 2 KiB, and a partial step at ten for 1 KiB, matching 2 ways of 4 KiB
 with LRU or FIFO replacement. A conflict miss cost about 192 ns per load. The
-probe reads KSEG0 and only loads, so it says nothing of the indexing mode or
-of what a store miss does.
+probe reads KSEG0 and only loads, so it says nothing of the indexing mode.
 
 Invalidations are followed from the instructions the kernel runs:
 `cache 0x15, off(base)` drops one line, and a 0 → 1 edge of `CCTL` bit 0 or
@@ -49,7 +48,8 @@ bit 9 empties the cache. KSEG1 and device accesses do not touch the cache.
 
 The interval of the workload, between two reads of `/proc/version`:
 
-- `counts`: loads, stores and misses by kernel and by user code, accesses in
+- `counts`: loads, stores and misses by kernel and by user code (`k_miss`, `u_miss`:
+  lines loaded; `k_smiss`, `u_smiss`: stores that missed), accesses in
   the window, uncached accesses, invalidations.
 - `kseg0_lines`: where the accesses to cached KSEG0 lines fall. *Static
   data* is the image's `.data` and `.bss`, by symbol. *Outside the image* is
@@ -59,8 +59,8 @@ The interval of the workload, between two reads of `/proc/version`:
   to 8 KiB, with the misses and the accesses they carry.
 - the 15 static symbols with the most misses.
 
-The raw plugin output (`out=` file, format in the header of `dcache.c`) holds
-more than this report reads. Every miss gets one class:
+The raw plugin output (`out=` file, format in the header of the plugin) holds
+more than this report reads. Every miss that loads a line gets one class:
 
 - **first** — the line was never touched before;
 - **inval** — the line was dropped by `cache 0x15` or a CCTL flush since its

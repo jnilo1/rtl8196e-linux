@@ -1,7 +1,7 @@
 name: Build image
 
 # The build image of ci/image/Dockerfile: the Lexra toolchain built from
-# toolchain/, the patched QEMU of tests/qemu/ and the I-MEM cache tools.
+# toolchain/, the QEMU and the cache tools of rtl8196e-qemu (tests/qemu/qemu.pin).
 # Published as ghcr.io/<owner>/rtl8196e-linux-build:<ci/image/image_tag.sh>,
 # a tag that depends only on the files the image is built from, so that a
 # firmware pulls the image matching the platform revision it pins.
@@ -18,10 +18,9 @@ on:
       - 'ci/image/**'
       - 'toolchain/**'
       - 'tests/qemu/build_qemu.sh'
-      - 'tests/qemu/qemu/**'
+      - 'tests/qemu/fetch_model.sh'
+      - 'tests/qemu/qemu.pin'
       - 'tests/qemu/icache/build.sh'
-      - 'tests/qemu/icache/icache.c'
-      - 'tests/qemu/icache/replay.cpp'
       - '.github/workflows/build-image.yml'
   workflow_dispatch:
 

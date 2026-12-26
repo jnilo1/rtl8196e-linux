@@ -12,6 +12,21 @@ point releases it carries; driver versions are those of the driver's own
 
 ### Changed
 
+- The QEMU patches and the plugins move to
+  [rtl8196e-qemu](https://github.com/jnilo1/rtl8196e-qemu). `tests/qemu/qemu.pin` names the
+  commit used here, v1.0.0, and the build scripts fetch it: they need the network the first
+  time. The commands and the files they write stay the same, except that `nat/build.sh`
+  no longer needs `build_qemu.sh` first.
+  - Removed: `tests/qemu/qemu/`, `nat/patches/`, `nat/cost.c`, `icache/icache.c`,
+    `icache/replay.cpp`, and in `dcache/` the plugin, its self-test and `build.sh`
+    (`icache/build.sh` builds all the plugins). A project that takes the patches from
+    `tests/qemu/qemu/` finds them in `patches/` of rtl8196e-qemu.
+  - The model follows the measurements made on a Lidl gateway: code in I-MEM runs from
+    a copy, `sc` fails only after an exception or another `sc`, the windows end at their
+    top register, and the machine shows the chip id and straps of that board. The
+    D-cache plugin no longer loads a line on a store miss.
+  - Remove an existing `tests/qemu/qemu-src/`: it holds the former patches, and
+    `build_qemu.sh` refuses it.
 - `tests/qemu/nat`: the cost model takes its memory and pipeline costs from probes run
   on a board, and fits none on throughput. It gains the pipeline stalls, the SDRAM
   rows and banks, the write buffer and the bus time of the Ethernet DMA; a store miss

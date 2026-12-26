@@ -5,7 +5,8 @@ are empty-window references. The CPU still has 16 KiB of instruction SRAM.
 A firmware may supply an ordered selection of up to 15,872 bytes through
 the [I-MEM build contract](../../../kernel/imem/README.md).
 
-The optional TCG plugin measures instruction fetches on a single vCPU.
+The optional TCG plugin, from [rtl8196e-qemu](https://github.com/jnilo1/rtl8196e-qemu),
+measures instruction fetches on a single vCPU.
 Offline replay compares the same boot, user activity and kernel execution
 with and without a linked policy. The result is a change in **modeled kernel
 I-cache misses**. Hardware determines throughput and release suitability.

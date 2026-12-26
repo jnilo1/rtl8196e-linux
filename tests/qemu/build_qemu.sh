@@ -2,33 +2,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # build_qemu.sh — qemu-system-mips with the rtl8196e machine, into
-# tests/qemu/qemu-src/build/ (or QEMU_SRC): QEMU v11.1.4 plus the patches in
-# tests/qemu/qemu/, applied in name order. Linux or macOS; it installs nothing
-# (README.md lists the host packages).
+# tests/qemu/qemu-src/build/ (or QEMU_SRC), by the build.sh of rtl8196e-qemu at
+# qemu.pin (fetch_model.sh). Linux or macOS; it installs nothing (README.md
+# lists the host packages). It refuses a tree patched for another revision:
+# after a change of the pin, remove qemu-src/ first.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-SRC=${QEMU_SRC:-$HERE/qemu-src}
-TAG=v11.1.4
-COMMIT=d82d183997549b1c62836a19621dad1cb48fbaf5   # what TAG named when the patches were tested
-if [ ! -d "$SRC/.git" ]; then
-  git clone -q --depth 1 -b $TAG https://gitlab.com/qemu-project/qemu.git "$SRC"
-  got=$(git -C "$SRC" rev-parse HEAD)
-  if [ "$got" != $COMMIT ]; then
-    echo "ERROR: $TAG is $got, not $COMMIT; remove $SRC and check the tag" >&2
-    exit 1
-  fi
-  git -C "$SRC" -c user.name=build -c user.email=build@localhost am -q "$HERE"/qemu/*.patch
-fi
-cd "$SRC"
-# A failed clone or git am can leave .git present on the next invocation.
-TREE=0ec8d6ef3460654029d32a6873106833969f1b5e
-if [ "$(git rev-parse HEAD^{tree})" != "$TREE" ] || ! git diff --quiet HEAD --; then
-  echo "ERROR: expected the clean patched QEMU tree $TREE. Set QEMU_SRC to a fresh directory." >&2
-  exit 1
-fi
-[ -f build/build.ninja ] || ./configure --target-list=mips-softmmu --enable-plugins --enable-slirp --disable-docs \
-  --disable-werror --disable-cocoa --disable-sdl --disable-gtk --disable-vnc --disable-tools \
-  --disable-guest-agent >/dev/null
-jobs=$( (nproc || sysctl -n hw.ncpu) 2>/dev/null)
-make -C build -j"$jobs" qemu-system-mips >/dev/null
-echo "built $SRC/build/qemu-system-mips"
+model=$("$HERE/fetch_model.sh")
+WIRE=0 PREPARE=0 QEMU_SRC=${QEMU_SRC:-$HERE/qemu-src} exec "$model/build.sh"

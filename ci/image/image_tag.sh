@@ -12,8 +12,9 @@
 #              prefix carry the same Lexra toolchain
 #   inputs     first 12 hex digits of a SHA-256 over every file the image is
 #              built from — the Dockerfile and its ignore file, toolchain/
-#              (documentation aside), the QEMU build script and patches, the
-#              I-MEM cache tools — each listed by its relative path in C
+#              (documentation aside), the scripts that build QEMU and the I-MEM
+#              cache tools, and the commit of rtl8196e-qemu they take
+#              (tests/qemu/qemu.pin) — each listed by its relative path in C
 #              collation order
 #
 # The tag depends on the content of those files only, not on where the tree
@@ -26,8 +27,8 @@
 set -e
 root=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
 INPUTS="ci/image/Dockerfile ci/image/Dockerfile.dockerignore toolchain
-tests/qemu/build_qemu.sh tests/qemu/qemu tests/qemu/icache/build.sh
-tests/qemu/icache/icache.c tests/qemu/icache/replay.cpp"
+tests/qemu/build_qemu.sh tests/qemu/fetch_model.sh tests/qemu/qemu.pin
+tests/qemu/icache/build.sh"
 cd "$root"
 for p in $INPUTS; do
     [ -e "$p" ] || { echo "image_tag.sh: no $p in $root" >&2; exit 1; }

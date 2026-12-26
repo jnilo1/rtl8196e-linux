@@ -1,0 +1,5 @@
+# rtl8196e-qemu revision the tests run on: the QEMU patches and the plugins.
+# fetch_model.sh takes the commit; the tag says which release it is.
+url=https://github.com/jnilo1/rtl8196e-qemu.git
+tag=v1.0.0
+commit=1ac893e293bc0a538f192474cb3ef330402caa9c

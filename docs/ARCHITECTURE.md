@@ -20,7 +20,7 @@ what nobody has settled is in [Open points](#open-points).
 | **[Realtek]** | RTL8196E-CG datasheet, Rev. 1.0, 2012 | a claim about this chip; wrong at least once |
 | **[SDK]** | Realtek SDK 3.4.7.3, kernel or boot code | what the vendor's code does or names |
 | **[Lexra]** | LX4380 data sheet, release 2.1, 2002 | a claim about a *sibling* core; see [Which core](#which-core) |
-| **[QEMU]** | seen only in the model of `tests/qemu` | says what the model does, nothing about silicon |
+| **[QEMU]** | seen only in the model that `tests/qemu` runs ([rtl8196e-qemu](https://github.com/jnilo1/rtl8196e-qemu)) | says what the model does, nothing about silicon |
 | **[inferred]** | deduced from the above, reasoning given | to be confirmed |
 
 No measurement has been made on the Sengled board: what is said of it comes from
