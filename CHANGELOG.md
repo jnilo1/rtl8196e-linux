@@ -55,6 +55,16 @@ point releases it carries; driver versions are those of the driver's own
 
 ### Fixed
 
+- `irq-rtl819x` v1.4: the cascaded handler no longer dispatches Timer 0, which has its own
+  CPU line. A tick pending at that moment could mask the timer for good. Found by reading
+  the source, never seen on a board.
+- Kconfig: an RTL8196E kernel can only be configured as a big-endian RLX4181. MIPS32 and
+  little-endian could be selected, and neither runs on the core.
+- The boot code that fills I-MEM restores CP0 Status, which leaves COP3 closed again.
+- The kernel's own `strcmp()`, `strncmp()`, `strcpy()` and `strncpy()` replace the inline
+  assembly versions, which could read past the end of a string and, for `strncpy()`, did
+  not pad with zeros.
+- Kernels for a classic R3000 keep their own CPU probe and TLB flush boundary.
 - `spi-rtl819x` v1.4: the parent clock is the DRAM clock (`dramclk`, 156.25 MHz), not
   the 200 MHz LX bus. The flash of the two boards runs at 25.9 MHz; it ran at 19.4
   while the driver reported 25. A board devicetree that keeps
