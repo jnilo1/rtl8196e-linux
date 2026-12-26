@@ -11,17 +11,14 @@
  	select HAVE_PERF_EVENTS
  	select HAVE_PERF_REGS
  	select HAVE_PERF_USER_STACK_DUMP
-@@ -693,6 +693,29 @@
+@@ -693,6 +693,26 @@
  	select SYS_HAS_EARLY_PRINTK
  	select ARCH_HAS_RESET_CONTROLLER
  	select RESET_CONTROLLER
 +	
 +config REALTEK
 +	bool "Realtek RLX based SoC"
-+	select SYS_HAS_CPU_MIPS32_R1
-+	select SYS_HAS_CPU_MIPS32_R2   # Selected by defconfig, good to have
 +	select SYS_SUPPORTS_BIG_ENDIAN
-+	select SYS_SUPPORTS_LITTLE_ENDIAN
 +	select BOOT_RAW
 +	select DMA_NONCOHERENT
 +	select IRQ_MIPS_CPU
@@ -41,7 +38,7 @@
  
  config MACH_REALTEK_RTL
  	bool "Realtek RTL838x/RTL839x based machines"
-@@ -1062,6 +1085,7 @@
+@@ -1062,6 +1082,7 @@
  source "arch/mips/mobileye/Kconfig"
  source "arch/mips/pic32/Kconfig"
  source "arch/mips/ralink/Kconfig"
@@ -49,7 +46,7 @@
  source "arch/mips/sgi-ip27/Kconfig"
  source "arch/mips/sibyte/Kconfig"
  source "arch/mips/txx9/Kconfig"
-@@ -1571,6 +1595,13 @@
+@@ -1571,6 +1592,13 @@
  	  of the supported machines have an R4000 (or similar) CPU, R4x00
  	  might be a safe bet.  If the resulting kernel does not work,
  	  try to recompile with R3000.
@@ -63,7 +60,7 @@
  
  config CPU_R4300
  	bool "R4300"
-@@ -1921,6 +1952,9 @@
+@@ -1921,6 +1949,9 @@
  
  config SYS_HAS_CPU_R5000
  	bool
@@ -73,7 +70,7 @@
  
  config SYS_HAS_CPU_R5500
  	bool
-@@ -2163,7 +2197,7 @@
+@@ -2163,7 +2194,7 @@
  
  config CPU_GENERIC_DUMP_TLB
  	bool
@@ -82,7 +79,7 @@
  
  config MIPS_FP_SUPPORT
  	bool "Floating Point support" if EXPERT
-@@ -2191,11 +2225,11 @@
+@@ -2191,11 +2222,11 @@
  config CPU_R4K_FPU
  	bool
  	depends on MIPS_FP_SUPPORT
@@ -96,7 +93,7 @@
  
  config MIPS_MT_SMP
  	bool "MIPS MT SMP support (1 TC on each available VPE)"
-@@ -2407,7 +2441,7 @@
+@@ -2407,7 +2438,7 @@
  
  config CPU_HAS_SYNC
  	bool
@@ -105,7 +102,7 @@
  	default y
  
  #
-@@ -2467,13 +2501,13 @@
+@@ -2467,13 +2498,13 @@
  
  config MIPS_ASID_SHIFT
  	int

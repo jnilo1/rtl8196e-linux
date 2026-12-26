@@ -19,6 +19,8 @@ configuration (README.md, "Building").
 | `CONFIG_CPU_RLX4181` | The Lexra core |
 | `CONFIG_CPU_BIG_ENDIAN` | Mainline option; the port is big-endian |
 
+The RTL8196E platform only offers the RLX4181 CPU and big-endian byte order.
+
 Selected by those, never set by hand: `CONFIG_SYS_HAS_CPU_RLX4181`,
 `CONFIG_RTL819X_INTC` (interrupt controller), `CONFIG_CLKSRC_RTL819X` (timer).
 
