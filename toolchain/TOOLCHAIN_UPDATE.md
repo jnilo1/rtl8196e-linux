@@ -332,7 +332,8 @@ must keep, whatever the versions:
   use `ll`/`sc`, and `900-Lexra` makes their barrier a compiler barrier, which
   is enough on a single core. GCC inlines `ll`/`sc` too, since the Linux target
   passes `-mllsc`; `970-Lexra` makes it leave `sync` out for `lx4380`. The
-  kernel keeps `cpu_has_llsc 0`: `ll`/`sc` have not been tested inside it.
+  kernel keeps `cpu_has_llsc 0`: they work in kernel mode too, but `sc` does not
+  see a write by DMA, and no gain has been measured.
 - **Loads have a delay slot.** On a Lidl gateway the instruction after a `lw`
   reads the old value of its register; `ll` and `sc` do not have this delay.
   Assembly under `.set noreorder` needs a `nop` or an unrelated instruction

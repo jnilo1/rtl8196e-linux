@@ -31,7 +31,7 @@ its devicetree.
 | | | |
 |---|---|---|
 | CPU | RLX4181, big-endian, MIPS I with extensions, single core, no FPU | [kernel] |
-| CPU clock | 400 MHz nominal, set by a strap; see [Clocks](#clocks-and-straps) | [board] |
+| CPU clock | 400 MHz nominal, set by a strap, 380 with some serial adapters connected; see [Clocks](#clocks-and-straps) | [board] |
 | Peripheral (LX bus) clock | 200 MHz: feeds the UARTs and the timer divider | [kernel] |
 | I-cache | 16 KiB, 2 ways, 16-byte lines | [board] |
 | D-cache | 8 KiB, 2 ways, 16-byte lines, write-back, not coherent with DMA | [board], [kernel] |
@@ -67,7 +67,7 @@ has shown it.
 |---|---|---|
 | MIPS I integer set | native | [kernel] |
 | `lwl` `lwr` `swl` `swr` | native, right values | [board] |
-| `ll` `sc` | native; an exception between the two makes `sc` fail | [board] |
+| `ll` `sc` | native; see below | [board] |
 | `movn` `movz` | native, right values | [board] |
 | `mad` `madu` `msub` `msubu` | native, right values | [board] |
 | `div` `divu` | native: compiled code uses them everywhere and the kernel has no emulation | [kernel] |
@@ -80,8 +80,15 @@ has shown it.
 Consequences:
 
 - The kernel is built with `cpu_has_llsc` 0 and disables interrupts for its
-  atomics. The board result says user space may rely on `ll`/`sc` between
-  processes. It says nothing about `ll`/`sc` in the kernel or against DMA.
+  atomics. `ll`/`sc` would also be enough there, on a single core; nobody has
+  measured that they would be faster.
+- **`ll`/`sc` protect against interrupts and other processes, and nothing else.**
+  `ll` sets a flag, an exception or an `sc` clears it, and `sc` stores if it is
+  set; `rfe` alone does not clear it. The address does not count, and nobody
+  watches the word: `sc` succeeds after a store to the same word by the CPU, after
+  a write to it by the DMA of the switch, and after an `ll` of another word
+  [board]. The same holds cached and uncached. Never guard a word shared with DMA
+  this way.
 - Every `sync` in user space is a trap. The toolchain's musl and GCC
   leave it out of their atomics; a program built with a recipe older than that
   change still pays for it.
@@ -139,7 +146,7 @@ and restores it.
 | User TLB refill | `0x80000000` | [kernel] |
 | Everything else | `0x80000080` | [kernel] |
 | The last two with BEV = 1 | `0xbfc00100`, `0xbfc00180` | [Lexra] |
-| LOPI lines | base in `INTVEC`, 8 bytes per line | [Lexra] |
+| LOPI lines | base in `INTVEC`, 8 bytes per line; the base keeps bits 31:6, so it is aligned on 64 bytes | [board] |
 
 ## Memory
 
@@ -331,8 +338,10 @@ order in which the port serves lines, IP7, IP4, IP3, IP2, is **software**:
 
 Routing values 8 to 15 select the LOPI lines, eight vectored interrupts outside
 the R3000 Status/Cause pair [SDK]. Realtek's kernel uses them; this port does
-not. Priority is IP15 highest to IP8 lowest, all above IP7–IP0 [Lexra]. The model
-agrees [QEMU]; the chip has not been asked.
+not. Priority is IP15 highest to IP8 lowest, all above IP7–IP2 [board]. The LX4380
+data sheet says the same, and puts IP1 and IP0 below too [Lexra]. `ESTATUS` masks
+the lines in bits 23:16, `ECAUSE` shows them in the same bits: IP8 is bit 16
+[board].
 
 ## Clocks and straps
 
@@ -345,22 +354,38 @@ the third word of its `BOOTSTRAP` line. Fields as Realtek's boot code names them
 | 2:0 | boot source | 0: SPI |
 | 4:3 | DRAM type | 3: DDR1 |
 | 12:10 | DRAM clock | 0: 156.25 MHz |
-| 16:13 | CPU clock | 0: 400 MHz |
+| 16:13 | CPU clock | 0: 400 MHz; 2 is 380 MHz, measured |
 | 23 | "ever rebooted once" | 1; see [Watchdog](#timers-and-watchdog) |
 
 The boot code's own CPU frequency table is for another chip of the family; the
-values above are the datasheet's.
+values above are the datasheet's, except where measured.
 
-**The CPU clock may not be the same at every boot.** Of 110 boot logs that hold
-both figures, 109 read `0x00900218` and calibrate at 390 to 395 BogoMIPS. One, a
-boot of 2026-08-08, reads `0x00904218`, with bit 14 of the CPU clock field set,
-and calibrates at 369.7 [board]. The ratio gives about 377 MHz, so the 380 MHz
-setting of the datasheet is the closest [inferred], and an older note of this
-project reports a boot loader banner of 380 MHz. Two reservations: it is a single
-log, and the field then holds 2, which the datasheet's order would make 360 MHz.
-One of the three strap pins is the UART0 transmit pin, so a serial adapter could
-change the reading [inferred, not tested].
-**Before comparing two timings, compare the two `BOOTSTRAP` lines.**
+**A serial adapter on the UART0 pins can start the CPU at 380 MHz instead of 400.**
+The same Lidl gateway, powered on twice on 2026-12-26 [board]:
+
+| | Strap | CPU field | CPU | BogoMIPS |
+|---|---|---|---|---|
+| adapter connected | `0x00104218` | 2 | 380.0 MHz, timed by a probe | 369.7 |
+| adapter removed | `0x00100218` | 0 | 400 MHz, from the strap | 390.1 |
+
+- One of the CPU clock strap pins is the UART0 transmit pin [Realtek]. The adapter
+  probably pulls it up while the chip reads its straps [inferred].
+- It is one power-on each way, on one board with one adapter. The older logs agree
+  without proving it: 14 serial captures read 380 MHz on that gateway or on others of
+  the same model. Of the maintainer's three at 400 MHz, two follow a change of clock
+  made by the boot loader; the third is an excerpt from an unidentified board.
+- Not every adapter does it: another user's serial capture reads 400 MHz.
+- Whether the pins are read again at a watchdog reset is not known: with the adapter
+  still connected, the field stayed at 2 [board].
+- The boot loader's "CPU: 400MHz" banner is a fixed text. Read the `BOOTSTRAP` line.
+
+**Before a timing or a throughput test, power the board on without the adapter and
+check that `BOOTSTRAP` reads `100218` or `900218`.** At 380 MHz the CPU is 5 % slower:
+do not compare the figures with others taken at 400.
+The register is not read-only: Realtek's boot code changes the CPU clock by
+writing the field, under a bus lock and with the core asleep until a timer wakes it
+[SDK], and that sequence has moved a Lidl gateway from 380 to 400 MHz [board]. A
+plain write is not that sequence.
 
 Other clocks:
 
@@ -369,7 +394,8 @@ Other clocks:
 | Reference | 25 MHz (40 MHz possible) | [kernel], [Realtek] |
 | LX bus | 200 MHz | [kernel] |
 | Timer and watchdog tick | 25 kHz = LX bus / 8000 | [kernel] |
-| SPI flash | derived from the **DRAM** clock | [Realtek]; the port assumes the LX bus |
+| DRAM | 155.5 MHz, by the timing of the SPI controller; the strap says 156.25 | [board] |
+| SPI flash | the **DRAM** clock / divider, not the LX bus | [Realtek], [board]; the port assumes the LX bus |
 
 ## Peripherals
 
@@ -406,10 +432,11 @@ drivers carry the bit definitions.
 - A software reboot *is* a watchdog expiry [kernel].
 - **Reset cause: do not trust bit 20 of `0x1800311c`.** The datasheet makes it
   the watchdog indicator; on the board it is clear after every watchdog reset
-  seen. Bit 23 of the strap register is set after them, and Realtek's boot code
-  tests it to print "Reboot Result from Watchdog Timeout!". One boot log of
-  October 2025 has it clear, but how that boot was started is not recorded, so
-  its value after a cold start is not established.
+  seen. **Bit 23 of the strap register** is the one to read: clear after a
+  power-on (two recorded, 2026-12-26), set after every watchdog reset [board].
+  Realtek's boot code tests it to print "Reboot Result from Watchdog Timeout!". A
+  software reboot sets it too, being a watchdog expiry. The watchdog driver still
+  reads bit 20, so its "last reset" line says power-on after a watchdog reset.
 
 ### GPIO and pin multiplexing
 
@@ -422,7 +449,10 @@ shared with the port LEDs. See `drivers/gpio/DESIGN.md`.
 ### SPI flash
 
 Polled, 4 bytes at a time in this port; no DMA. Dividers are the even values
-from 2 to 16.
+from 2 to 16, of the DRAM clock: each step of 2 adds 411.5 ns to a read of 4 bytes,
+two more periods for each of 32 bits, at 155.5 MHz [board]. A read also costs about 130 ns whatever the
+divider. The port computes from 200 MHz, so the divider 8 it takes for 25 MHz gives
+19.4 MHz: slower than asked, never faster.
 
 ### Ethernet
 
@@ -448,9 +478,13 @@ Interrupt status (`0x1801002c`):
 | Bits | Meaning | |
 |---|---|---|
 | 8:3 | packet received, one bit per ring | [kernel] |
-| 16 | buffer descriptors exhausted, **or** bit 11 | contradictory; see below |
-| 22:17 | packet headers exhausted, one bit per ring | [kernel] |
+| 16 | buffer descriptors exhausted | [board] |
+| 22:17 | packet headers exhausted, one bit per ring | [kernel]; bit 17, ring 0: [board] |
 | 31 | link change | [kernel] |
+
+The mask register (`0x18010028`) uses the same bits: bit 16 enables the buffer
+runout, bit 11 does nothing for it. It keeps `0x807ffffe` of what is written
+[board]. With neither headers nor buffers, only the header bit is raised [board].
 
 The driver's recovery relies on bits 22:17 only.
 
@@ -485,9 +519,9 @@ flag is a word left in high memory across the reset.
 | Subject | One says | Another says | Believe |
 |---|---|---|---|
 | `CCTL` bits 7:6 | `lxregs.h`: I-cache lock, and also IROM on/off | Lexra: lock is 3:2; SDK: bit 6 is I-MEM on | the board: bit 6 does nothing. Bit 7 was not tried; do not start from `lxregs.h` |
-| DRAM clock on Lidl | boot loader comment: 193 MHz timings | strap field: 156.25 MHz | open |
-| SPI clock | driver: LX bus / divider, 25 MHz | datasheet: DRAM clock / divider, so 19.5 MHz at 156.25 | open |
-| Buffer runout bit | one SDK header: 16 | another, and the enable bit: 11 | open |
+| DRAM clock on Lidl | boot loader comment: 193 MHz timings | strap field: 156.25 MHz | the strap: the board gives 155.5 |
+| SPI clock | driver: LX bus / divider, 25 MHz | datasheet: DRAM clock / divider, so 19.5 MHz at 156.25 | the datasheet: the board gives 19.4 |
+| Buffer runout bit | one SDK header: 16 | another, and the enable bit: 11 | the board: 16, for the status and the enable |
 | Watchdog reset flag | datasheet: `0x1800311c` bit 20 | board: always clear | the board |
 
 Contradictions that turned out to be mistakes in this repository's own files are
@@ -497,12 +531,7 @@ corrected there and not listed.
 
 | Point | What would settle it |
 |---|---|
-| LOPI priority | route two pending sources to two lines, unmask both at once |
-| Buffer runout bit | hold back buffer descriptors in the driver and read the status |
-| Reset cause | one cold start: read the `BOOTSTRAP` line, bit 23 |
-| Whether, and why, the board sometimes starts near 380 MHz | cold starts with and without the serial adapter, `BOOTSTRAP` line each time |
-| DRAM and SPI clocks | a scope on the flash clock pin: 25 MHz or 19.5 MHz |
-| `ll`/`sc` in the kernel and against DMA | a dedicated probe; until then keep `cpu_has_llsc` 0 |
+| Is the serial adapter the only cause of the starts at 380 MHz | more power-ons with and without it, on several boards and adapters, `BOOTSTRAP` line each time |
 | Anything on the Sengled board | the same probes there |
 
 Most of these need a test kernel or a bare-metal program, hence a board with a
@@ -515,7 +544,8 @@ serial console or someone beside it.
   CP0 `Config` (2026-08-08); D-MEM integrity and latency, D-cache geometry
   (2026-08-09); D-cache geometry again (2026-12-20); `Wired`, the I-MEM and D-MEM
   windows, what DMA sees of them and the D-cache on stores (2026-12-26, two
-  bare-metal programs run from RAM); pipeline, cache and SDRAM costs (2026-12-26, user-space
+  bare-metal programs run from RAM); `ll`/`sc`, LOPI, runout bits, CPU and SPI
+  clocks, straps (2026-12-26, a third one, `core-probe`); pipeline, cache and SDRAM costs (2026-12-26, user-space
   probes, `tests/qemu/nat/README.md`). The cache probes are
   `icache_probe.c` and `dcache_probe.c` in `arch/mips/realtek/`; the D-MEM probe
   was not carried over to this repository. The `Config` value was copied by hand

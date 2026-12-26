@@ -24,6 +24,12 @@ point releases it carries; driver versions are those of the driver's own
   wired TLB entries, what the I-MEM and D-MEM windows serve, where they end, what
   they do when they overlap or start off their alignment, DMA that never reaches the
   on-chip memories, no line allocated on a store miss. Pipeline and memory costs are added.
+- `docs/ARCHITECTURE.md`: six more open points settled on the same board: what makes
+  `sc` fail, the priority of the vectored interrupt lines, the buffer runout bit (16),
+  the reset cause (bit 23 of the strap register), the clock of the SPI controller, and
+  the starts at 380 MHz: a serial adapter connected at power-on can cause them, so
+  remove it before a bench. The flash runs at 19.4 MHz and not at 25: the documents of
+  `spi-rtl819x` say so, the driver is unchanged.
 - `calibrate.py` only compares: `--fit` is gone, and the `fit` list of a board file is
   no longer read.
 

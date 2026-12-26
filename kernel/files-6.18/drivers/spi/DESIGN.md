@@ -28,7 +28,9 @@ transfer clocks. Empirically validated by every boot since v3.0.
 
 ## 2. Hardware model
 
-Three registers at `spi@1200` (LX bus, 200 MHz parent clock):
+Three registers at `spi@1200`. The driver takes the 200 MHz LX bus clock as the
+parent; the controller really divides the DRAM clock, 155.5 MHz as measured on a
+Lidl gateway (`docs/ARCHITECTURE.md`, "SPI flash"):
 
 | Register | Offset | Contents |
 |---|---|---|
@@ -37,8 +39,9 @@ Three registers at `spi@1200` (LX bus, 200 MHz parent clock):
 | DATA | 0x0c | read = clock in N bytes, write = clock out N bytes |
 
 No IRQ, no FIFO beyond the 4-byte data register, no DMA: a pure polled
-shift register. The flash runs at `spi-max-frequency = 25 MHz` → divisor 8
-(exact at 200 MHz).
+shift register. `spi-max-frequency = 25 MHz` selects divisor 8, exact for the
+assumed 200 MHz; on the wire that is 19.4 MHz. `effective_speed_hz` is too high in
+the same ratio.
 
 ## 3. Transfer model
 

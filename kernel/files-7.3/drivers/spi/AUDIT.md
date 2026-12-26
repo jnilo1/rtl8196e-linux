@@ -135,7 +135,9 @@ contract bug (SPI-009), both fixed in v1.2.
   to ÷16, above the requested ceiling, silently. v1.1 publishes
   `min_speed_hz = parent/16`, so the SPI core's `__spi_validate()` rejects any
   lower `xfer->speed_hz` before `transfer_one`; the driver's `dev_warn_once`
-  branch is only a defensive fallback. The flash runs at 25 MHz (÷8, exact).
+  branch is only a defensive fallback. The flash runs at ÷8:
+  25 MHz by the driver's 200 MHz parent, 19.4 MHz on the wire (measured
+  2026-12-26: the parent is the DRAM clock, 155.5 MHz).
 - **SPI-005 (hygiene).** French comments; translated (SPI-S03).
 - **SPI-007 (info).** No version identity; `MODULE_VERSION` and probe banner
   added (SPI-S03).
