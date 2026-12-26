@@ -20,6 +20,9 @@ point releases it carries; driver versions are those of the driver's own
   kernels the RMS error is 3 % for TCP TX, 2 % for UDP TX and 4 % for UDP RX (22 %
   before). The keys of `costs.json` change. Predictions made with the former model do
   not compare with new ones.
+- `docs/ARCHITECTURE.md`: four open points are settled by measurements on a Lidl
+  gateway: 4 wired TLB entries, what the I-MEM and D-MEM windows serve and where they
+  end, no line allocated on a store miss. Pipeline and memory costs are added.
 - `calibrate.py` only compares: `--fit` is gone, and the `fit` list of a board file is
   no longer read.
 
