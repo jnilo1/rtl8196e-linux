@@ -2,17 +2,19 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Compare the cost model with a board.
 
-  calibrate.py [--costs FILE] [--no-imem] VMLINUX DTB IPERF3 [BOARD.json]
+  calibrate.py [--passes N] [--costs FILE] [--no-imem] VMLINUX DTB IPERF3 [BOARD.json]
 
 VMLINUX, DTB and IPERF3 are those the board ran (a firmware's kernel, booted
 here from a flash image with a small root file system around its iperf3), and
-BOARD.json what the board gave: see board-lidl-6.18.68.json.
+BOARD.json what the board gave: see board-lidl-6.18.68.json. Prints the mean of N
+passes (4) and their standard deviation: see README.md, "Passes".
 """
 import argparse
 import json
 import math
 import os
 import re
+import statistics
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -108,11 +110,15 @@ def job(a):
 
 
 def sweep(ex, a, costs):
-    r = dict(zip(CASES, ex.map(job, [(f'{sim.OUT}/runs/cal/{c}', c, a.vmlinux, a.dtb, costs,
-                                      not a.no_imem) for c in CASES])))
+    """The figures of each case, one per pass; None for a run that failed."""
+    todo = [(f'{sim.OUT}/runs/cal/{c}.{i}', c, a.vmlinux, a.dtb, sim.nudged(costs, i), not a.no_imem)
+            for c in CASES for i in range(a.passes)]
+    got = list(ex.map(job, todo))
+    r = {c: got[n * a.passes:(n + 1) * a.passes] for n, c in enumerate(CASES)}
     for c in r:
-        if c.startswith('cpu') and r[c] is not None and r['idle']:
-            r[c] = 100 * (1 - r[c] / r['idle'])
+        if c.startswith('cpu'):
+            r[c] = [100 * (1 - x / idle) if x is not None and idle else None
+                    for x, idle in zip(r[c], r['idle'])]
     return r
 
 
@@ -124,6 +130,7 @@ def main():
     ap.add_argument('iperf3')
     ap.add_argument('board', nargs='?', default=str(sim.HERE / 'board-lidl-6.18.68.json'))
     ap.add_argument('--costs')
+    ap.add_argument('--passes', type=int, default=4)
     ap.add_argument('--no-imem', action='store_true')
     ap.add_argument('-j', type=int, default=max((os.cpu_count() or 2) * 3 // 4, 1))
     a = ap.parse_args()
@@ -134,12 +141,14 @@ def main():
 
     with ProcessPoolExecutor(a.j) as ex:
         r = sweep(ex, a, costs)
-    e = {c: r[c] / want[c] - 1 for c in want if r.get(c) is not None}
+    mean = {c: statistics.mean(x) for c, x in r.items() if None not in x}
+    e = {c: mean[c] / want[c] - 1 for c in want if c in mean}
     for c in e:
-        print('  %-14s %8.1f   board %8.1f   %+5.1f %%' % (c, r[c], want[c], 100 * e[c]))
+        sd = statistics.stdev(r[c]) if a.passes > 1 else 0
+        print('  %-14s %8.1f +-%5.1f   board %8.1f   %+5.1f %%' % (c, mean[c], sd, want[c], 100 * e[c]))
     if e:
         print('  rms error: %.1f %%' % (100 * math.sqrt(sum(x * x for x in e.values()) / len(e))))
-    return 0 if all(v is not None for v in r.values()) else 1
+    return 0 if len(mean) == len(r) else 1
 
 
 if __name__ == '__main__':

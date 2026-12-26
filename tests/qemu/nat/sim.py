@@ -13,6 +13,15 @@ QEMU = os.environ.get('QEMU', str(OUT / 'qemu-src/build/qemu-system-mips'))
 COSTS = json.loads((HERE / 'costs.json').read_text())       # picoseconds
 
 
+def nudged(costs, i):
+    """The costs of pass i. A device register 1 ns dearer changes no speed by itself,
+    but shifts every event after it: the guest gets its memory in another order, as
+    from one boot of a board to the next."""
+    c = dict(costs or COSTS)
+    c['io'] += 1000 * i
+    return c
+
+
 def imem_window(vmlinux):
     sym = {}
     for line in subprocess.run(['nm', vmlinux], capture_output=True, text=True,
