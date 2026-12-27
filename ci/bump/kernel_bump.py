@@ -10,7 +10,8 @@
     kernel_bump.py fetch   --version V                download and verify a tarball into kernel/
     kernel_bump.py changelog --version X.Y.Z --previous vA.B.C --body-file <f>
                                                       add a release section to CHANGELOG.md
-    kernel_bump.py notes   --version X.Y.Z            print that section (release notes)
+    kernel_bump.py notes   --version X.Y.Z            print that section (release notes),
+                                                      one line per paragraph
 
 refresh applies the patches of the line, in the order build_kernel.sh uses,
 to the pristine tree of the new version (tarball checked against kernel.org's
@@ -253,13 +254,34 @@ def changelog(args):
     CHANGELOG.write_text(text)
 
 
+def unwrap(text):
+    """Join the wrapped lines of each paragraph and list item.
+
+    GitHub shows every newline of a release body as a line break. Code blocks,
+    headings, tables and quotes keep their lines.
+    """
+    out, fence = [], False
+    for line in text.split("\n"):
+        mark = line.lstrip().startswith("```")
+        prev = out[-1] if out else ""
+        if (fence or mark or not line.strip() or not prev.strip()
+                or re.match(r"\s*([-*+]|\d+\.) |#+ |\||>", line)
+                or re.match(r"#+ |\||>|\s*```", prev)):
+            out.append(line)
+        else:
+            out[-1] = f"{prev.rstrip()} {line.strip()}"
+        if mark:
+            fence = not fence
+    return "\n".join(out)
+
+
 def notes(args):
     text = CHANGELOG.read_text()
     m = re.search(r"^## \[" + re.escape(args.version) + r"\][^\n]*\n(.*?)(?=^## \[|^\[Unreleased\]: )",
                   text, re.M | re.S)
     if not m:
         sys.exit(f"kernel_bump.py: no section {args.version} in CHANGELOG.md")
-    print(m.group(1).strip())
+    print(unwrap(m.group(1).strip()))
 
 
 def main():

@@ -10,6 +10,11 @@ point releases it carries; driver versions are those of the driver's own
 
 ## [Unreleased]
 
+### Fixed
+
+- Kernel bump: the notes of an automatic release have one line per paragraph. They
+  copied the line wraps of this file, which GitHub shows as line breaks.
+
 ## [1.6.0] - 2026-12-27
 
 Linux 6.18.71 and 7.3.11, as in v1.5.1. The toolchain recipe changes
