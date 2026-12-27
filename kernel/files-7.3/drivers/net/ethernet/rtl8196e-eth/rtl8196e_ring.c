@@ -521,9 +521,10 @@ int rtl8196e_ring_tx_submit(struct rtl8196e_ring *ring, void *skb,
 
 /*
  * Cap on the xmit-context deferred-free list. Bounds the skbs held between
- * two NAPI polls (a poll always runs within RTL8196E_TX_RECLAIM_MS of a
- * queue stop, and on every RX interrupt); past the cap the reclaim falls
- * back to freeing directly, i.e. degrades to the pre-defer behaviour.
+ * two NAPI polls (the TX-reclaim timer, armed by every xmit, brings one after at
+ * most RTL8196E_TX_RECLAIM_RUN_MS, and so does every RX interrupt); past the cap
+ * the reclaim falls back to freeing directly, i.e. degrades to the pre-defer
+ * behaviour.
  */
 #define RTL8196E_TX_DEFER_CAP 64
 
@@ -893,6 +894,12 @@ void rtl8196e_ring_panic_snapshot(struct rtl8196e_ring *ring,
 	*tx_free = (u32)rtl8196e_ring_tx_free_count(ring);
 	*tx_desc = (ring->tx_ring && ring->tx_cons < ring->tx_cnt)
 			? ring->tx_ring[ring->tx_cons] : 0;
+}
+
+/* True when every submitted TX descriptor has been reclaimed. */
+bool rtl8196e_ring_tx_empty(struct rtl8196e_ring *ring)
+{
+	return READ_ONCE(ring->tx_cons) == READ_ONCE(ring->tx_prod);
 }
 
 /*

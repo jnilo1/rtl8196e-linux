@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Document date** | 2026-08-02 |
-| **Driver version** | 2.27 (`RTL8196E_DRV_VERSION` in `rtl8196e_main.c`); 2.24 adds true board-aware LAN LED off, 2.25 brings up every member port (PHY init, carrier, PHY-interface watchdog), 2.26 adds an optional second interface (`interface@1`, `CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off; see `SPECIFICATIONS.md`), 2.27 adds the opt-in `CONFIG_RTL8196E_ETH_RX_CSUM_TCP` (default off), all without changing the v2.23 datapath/recovery baseline |
+| **Driver version** | 2.28 (`RTL8196E_DRV_VERSION` in `rtl8196e_main.c`); 2.24 adds true board-aware LAN LED off, 2.25 brings up every member port (PHY init, carrier, PHY-interface watchdog), 2.26 adds an optional second interface (`interface@1`, `CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off; see `SPECIFICATIONS.md`), 2.27 adds the opt-in `CONFIG_RTL8196E_ETH_RX_CSUM_TCP` (default off), 2.28 arms the TX-reclaim timer on every xmit (ETHDRV-017), all without otherwise changing the v2.23 datapath/recovery baseline |
 
 Architecture reference for the from-scratch Ethernet driver. Findings
 and audit history live in `AUDIT.md`; the goals/non-goals contract is
@@ -146,14 +146,26 @@ byte-limit XOFF) while no RX is arriving — a purely-TX or low-RX workload
 such as a border router idling with no paired peer — therefore has nothing
 to reclaim its in-flight descriptors and would sit stopped until the 10 s
 netdev watchdog fires `tx_timeout`. The **software TX-reclaim timer**
-(`RTL8196E_TX_RECLAIM_MS`, 4 ms) closes that window: `start_xmit` and the
-poll arm it whenever they leave the queue `netif_xmit_stopped`; the callback
-`napi_schedule`s (reclaim + `netdev_completed_queue` + wake/un-freeze) and
-the poll re-arms it while the queue stays stopped. Once the queue drains,
-`netif_xmit_stopped()` is false and the timer lapses — bounded, never runs
-on a moving queue. The arm is guarded by `timer_pending()` so the TX hot
-path pays nothing once armed (an unconditional `mod_timer` per packet cost
-~5 % TX on this CPU; see the archived performance record (rtl8196e-gateway's `PERFORMANCE.md`, "History")).
+(`RTL8196E_TX_RECLAIM_MS`, 4 ms) closes that window.
+
+A running queue can stall as well. A sent skb stays charged to its socket
+until it is freed, whether it waits on the ring or on the defer list (up to
+64 skbs). A sender that reaches `SO_SNDBUF` before BQL or the ring stops the
+queue goes to sleep, sends nothing more, and without RX nothing frees the
+skbs it waits for (ETHDRV-017).
+
+So **every** `start_xmit` arms the timer (since v2.28; before, only one that
+left the queue stopped). While the queue runs the delay is 20 ms
+(`RTL8196E_TX_RECLAIM_RUN_MS`), brought forward to 4 if it stops. If no poll has
+run since the timer was armed, the callback `napi_schedule`s one (reclaim +
+defer list + `netdev_completed_queue` + wake/un-freeze); otherwise that poll has
+done the work, and forcing another would cut the GRO batching short. The
+callback re-arms while the TX ring or the defer list holds skbs and an interface
+has carrier; the poll re-arms while the queue stays stopped. After the last
+packet the timer lapses: an idle interface has none. The arm is guarded by
+`timer_pending()` so the TX hot path pays almost nothing once armed (an
+unconditional `mod_timer` per packet cost ~5 % TX on this CPU; see the archived
+performance record (rtl8196e-gateway's `PERFORMANCE.md`, "History")).
 
 ### RX (`rtl8196e_ring_rx_poll` from NAPI)
 
@@ -345,7 +357,8 @@ down/up recovers).
   (`link_poll_ms` DT property or module param, 0 = off) for setups
   where the latched IRQ proves unreliable.
 - TX-reclaim timer: a softirq-context timer that only ever
-  `napi_schedule`s — it touches no ring state itself, so it adds no new
+  `napi_schedule`s — it only reads the TX indices and the defer list
+  head, so it adds no new
   locking surface (the reclaim runs in the poll it wakes).
 - Slow-path MMIO (MDIO, table engine, TLU) is process-context only,
   serialised by RTNL; the wait loops sleep (`usleep_range`).

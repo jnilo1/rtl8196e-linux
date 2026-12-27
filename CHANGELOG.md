@@ -72,6 +72,9 @@ point releases it carries; driver versions are those of the driver's own
   opens an issue when that is not enough. The bump leaves out a line whose
   tarball is not listed yet, instead of failing, unless it is the long-term
   line.
+- Ethernet driver 2.28: a program sending UDP as fast as it can no longer stops when
+  the board receives nothing. It could sleep on its full send buffer until a frame
+  arrived.
 
 ## [1.5.1] - 2026-12-25
 

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Document date** | 2026-07-30 |
-| **Driver version** | 2.27 (`RTL8196E_DRV_VERSION` in `rtl8196e_main.c`). v2.24 fixes true LAN LED off by routing the board-declared active-low pad to an inactive GPIO output; v2.25 initialises the PHY of every member port and takes the carrier from any of them; v2.26 adds an optional second interface (`interface@1`, `CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off); v2.27 adds the opt-in TCP RX checksum (`CONFIG_RTL8196E_ETH_RX_CSUM_TCP`, default off); the v2.23 datapath and recovery baseline is unchanged |
+| **Driver version** | 2.28 (`RTL8196E_DRV_VERSION` in `rtl8196e_main.c`). v2.24 fixes true LAN LED off by routing the board-declared active-low pad to an inactive GPIO output; v2.25 initialises the PHY of every member port and takes the carrier from any of them; v2.26 adds an optional second interface (`interface@1`, `CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off); v2.27 adds the opt-in TCP RX checksum (`CONFIG_RTL8196E_ETH_RX_CSUM_TCP`, default off); v2.28 arms the TX-reclaim timer on every xmit; the v2.23 datapath and recovery baseline is otherwise unchanged |
 
 Goals/non-goals contract and externally observable behaviour of the
 driver. The architecture rationale lives in `DESIGN.md`, findings and
@@ -202,10 +202,12 @@ The four `.c` files build into `rtl8196e_eth.o` (`Makefile` in this directory).
   - Called from NAPI poll with `napi_budget > 0` (uses `napi_consume_skb`
     for batched SKB freeing).
   - Called unconditionally from `start_xmit` (no TX completion IRQ).
-  - **Software TX-reclaim timer** (`RTL8196E_TX_RECLAIM_MS`, 4 ms): armed
-    whenever the queue stops, it kicks a NAPI poll so a stopped queue with no
-    RX traffic reclaims its in-flight descriptors before the 10 s netdev
-    watchdog. Lapses once the queue moves again.
+  - **Software TX-reclaim timer** (`RTL8196E_TX_RECLAIM_MS`, 4 ms, or
+    `RTL8196E_TX_RECLAIM_RUN_MS`, 20 ms, while the queue runs): armed by
+    every `start_xmit`, it kicks a NAPI poll if none has run since. Without RX
+    traffic, a stopped queue thus reclaims its in-flight descriptors before the 10 s netdev
+    watchdog, and a sender asleep on its full send buffer gets its skbs freed.
+    Lapses once the TX ring and the defer list are empty.
 - TX completion: `TX_ALL_DONE` interrupt is **not** unmasked in
   `CPUIIMR`.  Reclaim is entirely software, driven by NAPI poll
   (RX traffic side) and by the unconditional reclaim at the head of
@@ -260,10 +262,11 @@ The four `.c` files build into `rtl8196e_eth.o` (`Makefile` in this directory).
 | `RTL8196E_TX_STOP_THRESH` |     4 | `rtl8196e_main.c` |
 | `RTL8196E_TX_WAKE_THRESH` |    16 | `rtl8196e_main.c` |
 | `rtl8196e_kick_threshold` |     4 | `rtl8196e_ring.c` (extern; runtime-tunable via the `kick_threshold` sysfs attribute, §13) |
-| `RTL8196E_TX_RECLAIM_MS`  |     4 | `rtl8196e_main.c` (software TX-reclaim timer period) |
+| `RTL8196E_TX_RECLAIM_MS`  |     4 | `rtl8196e_main.c` (software TX-reclaim timer period, queue stopped) |
+| `RTL8196E_TX_RECLAIM_RUN_MS` | 20 | `rtl8196e_main.c` (same timer, queue running) |
 | `RTL8196E_RESET_RETRY_MAX` |     3 | `rtl8196e_main.c` (bounded reset reprogram retries) |
 | `RTL8196E_RESET_RETRY_BASE_MS` | 1000 | `rtl8196e_main.c` (1/2/4 second retry backoff) |
-| `RTL8196E_DRV_VERSION`    | "2.27" | `rtl8196e_main.c` |
+| `RTL8196E_DRV_VERSION`    | "2.28" | `rtl8196e_main.c` |
 
 ## 11. Init sequence
 
