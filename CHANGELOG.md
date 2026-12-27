@@ -85,6 +85,15 @@ point releases it carries; driver versions are those of the driver's own
 - Ethernet driver 2.28: a program sending UDP as fast as it can no longer stops when
   the board receives nothing. It could sleep on its full send buffer until a frame
   arrived.
+- Toolchain: GCC could place an `ll` right after the load of its address, without the
+  `nop` the RLX4181 needs there. The program then used a wrong address, and usually died
+  of `SIGBUS`. v1.5.0 exposed it by removing the `sync` that kept the two apart: the
+  otbr-agent built with it has 15 such places. C and C++ atomic operations are
+  concerned, musl's own are not. The recipe fingerprint changes: rebuild the toolchain
+  (`LEXRA_REBUILD=1`), then the userland.
+- Toolchain: `check_load_delay.py` finds loads whose result is used too early, in an
+  object, a library or a stripped program. `build_toolchain.sh` runs it on what it
+  builds; a firmware can run it on the programs it ships.
 
 ## [1.5.1] - 2026-12-25
 

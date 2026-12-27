@@ -190,6 +190,23 @@ echo "Building toolchain (downloads forbidden)..."
 echo ""
 ct-ng build
 
+# The core has a load delay slot and QEMU does not model it: look for code that
+# ignores it, in atomic operations and in the static libraries every program is
+# linked with (check_load_delay.py).
+echo ""
+echo "Checking load delay slots..."
+CROSS="${TOOLCHAIN_PREFIX}/bin/mips-lexra-linux-musl-"
+"${CROSS}gcc" -Os -c "${SCRIPT_DIR}/load_delay_test.c" -o load_delay_test.o
+check_libs=
+for lib in libc.a libstdc++.a libgcc.a libgcc_eh.a libatomic.a; do
+    file="$("${CROSS}gcc" -print-file-name="$lib")"
+    [ -f "$file" ] || { echo "ERROR: $lib not found in the new toolchain" >&2; exit 1; }
+    check_libs="$check_libs $file"
+done
+# shellcheck disable=SC2086  # a list of paths, split on purpose
+python3 "${SCRIPT_DIR}/check_load_delay.py" --objdump "${CROSS}objdump" load_delay_test.o $check_libs || {
+    echo "ERROR: this toolchain generates code the RLX4181 runs wrongly" >&2; exit 1; }
+
 # Record which recipe this toolchain was built from (the prefix is read-only
 # after ct-ng: CT_PREFIX_DIR_RO).
 chmod u+w "$TOOLCHAIN_PREFIX"

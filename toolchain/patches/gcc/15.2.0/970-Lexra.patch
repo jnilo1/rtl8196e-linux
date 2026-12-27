@@ -1,7 +1,43 @@
 diff -urN gcc-15.2.0/gcc/config/mips/mips.cc gcc-15.2.0-lexra/gcc/config/mips/mips.cc
 --- a/gcc/config/mips/mips.cc	2025-08-08 08:51:40.583349957 +0200
 +++ b/gcc/config/mips/mips.cc	2026-04-16 21:11:19.622373249 +0200
-@@ -14631,7 +14631,7 @@
+@@ -14470,13 +14470,25 @@
+   return mips_output_conditional_branch (insn, operands, branch[1], branch[0]);
+ }
+ 
++/* Return true if the assembler needs a higher ISA level to accept LL and SC.
++   It takes them as they are for the LX4380, and must not be told otherwise:
++   from ".set mips2" on, it considers loads interlocked and drops the nop
++   that keeps a load away from an LL using its result.  The LX4380 has a load
++   delay slot, so that LL would use the previous value of the register.  */
++
++static bool
++mips_ll_sc_needs_isa_switch_p (void)
++{
++  return !ISA_HAS_LL_SC && !TARGET_LX4380;
++}
++
+ /* Start a block of code that needs access to the LL, SC and SYNC
+    instructions.  */
+ 
+ static void
+ mips_start_ll_sc_sync_block (void)
+ {
+-  if (!ISA_HAS_LL_SC)
++  if (mips_ll_sc_needs_isa_switch_p ())
+     {
+       output_asm_insn (".set\tpush", 0);
+       if (TARGET_64BIT)
+@@ -14491,7 +14503,7 @@
+ static void
+ mips_end_ll_sc_sync_block (void)
+ {
+-  if (!ISA_HAS_LL_SC)
++  if (mips_ll_sc_needs_isa_switch_p ())
+     output_asm_insn (".set\tpop", 0);
+ }
+ 
+@@ -14631,7 +14643,7 @@
    mips_multi_start ();
  
    /* Output the release side of the memory barrier.  */
@@ -10,7 +46,7 @@ diff -urN gcc-15.2.0/gcc/config/mips/mips.cc gcc-15.2.0-lexra/gcc/config/mips/mi
      {
        if (required_oldval == 0 && TARGET_OCTEON)
  	{
-@@ -14761,7 +14761,8 @@
+@@ -14761,7 +14773,8 @@
      mips_multi_add_insn ("li\t%0,1", cmp, NULL);
  
    /* Output the acquire side of the memory barrier.  */
@@ -20,7 +56,7 @@ diff -urN gcc-15.2.0/gcc/config/mips/mips.cc gcc-15.2.0-lexra/gcc/config/mips/mi
      mips_multi_add_insn ("sync", NULL);
  
    /* Output the exit label, if needed.  */
-@@ -20473,6 +20474,10 @@
+@@ -20473,6 +20486,10 @@
    if (mips_arch_info == 0)
      mips_set_architecture (mips_default_arch ());
  
