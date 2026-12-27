@@ -12,6 +12,10 @@ are fine. The check follows the order of the instructions in the file, and also
 reports a load placed in a branch delay slot, whose next instruction is
 elsewhere. ll is not counted as a load: it has no delay on this core.
 
+A kernel is not clean: it carries code for other CPUs (hardware page table
+walker, virtual coherency exceptions), which this core never runs. Compare the
+reports of two builds instead.
+
 Exit status: 0 no defect, 1 at least one, 2 a file could not be read.
 OBJDUMP defaults to mips-lexra-linux-musl-objdump.
 """
