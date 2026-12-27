@@ -55,9 +55,6 @@ point releases it carries; driver versions are those of the driver's own
 
 ### Fixed
 
-- Ethernet driver 2.28: a program sending UDP as fast as it can no longer stops when
-  the board receives nothing. It could sleep on its full send buffer until a frame
-  arrived.
 - `spi-rtl819x` v1.4: the parent clock is the DRAM clock (`dramclk`, 156.25 MHz), not
   the 200 MHz LX bus. The flash of the two boards runs at 25.9 MHz; it ran at 19.4
   while the driver reported 25. A board devicetree that keeps
@@ -75,6 +72,9 @@ point releases it carries; driver versions are those of the driver's own
   opens an issue when that is not enough. The bump leaves out a line whose
   tarball is not listed yet, instead of failing, unless it is the long-term
   line.
+- Ethernet driver 2.28: a program sending UDP as fast as it can no longer stops when
+  the board receives nothing. It could sleep on its full send buffer until a frame
+  arrived.
 
 ## [1.5.1] - 2026-12-25
 
