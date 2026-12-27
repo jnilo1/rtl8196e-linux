@@ -338,6 +338,11 @@ must keep, whatever the versions:
   reads the old value of its register; `ll` and `sc` do not have this delay.
   Assembly under `.set noreorder` needs a `nop` or an unrelated instruction
   there. QEMU does not model it, so a test that passes there proves nothing.
+  The assembler inserts that `nop` only while it assembles for `lx4380`: under
+  `.set mips2` it takes loads as interlocked. `970-Lexra` therefore keeps GCC
+  from switching to `mips2` around `ll`/`sc`. `check_load_delay.py` finds the
+  defect in an object, a library or a program; `build_toolchain.sh` runs it on
+  the new toolchain, and a firmware should run it on the programs it ships.
 - **Assembly that derives `$gp` from `$25` is marked PIC.** musl's `sigsetjmp.s`,
   `pipe.s` and `dlsym.s` do so, which fails when non-PIC code calls them with
   `jal`. `.option pic2` in each file makes the linker insert a stub that loads
