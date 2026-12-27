@@ -57,7 +57,7 @@
  *   bit 10  DMEM On    (route DW range to on-chip D-MEM)
  *   bit 11  DMEM Off   (un-route DW range without invalidating D-MEM)
  *
- * Register usage: $8 ($t0), $9 ($t1) — caller-saved, no push/pop needed.
+ * Register usage: $8-$12 are caller-saved. $11 holds the incoming CP0 Status.
  */
 
 #include <asm/asmmacro.h>
@@ -72,10 +72,10 @@ LEAF(_imem_dmem_init)
 	 * 1. Enable COP3 access in the MIPS Status register (COP0 $12).
 	 *    The Lexra COP3 coprocessor implements the SRAM window control.
 	 * ------------------------------------------------------------------ */
-	mfc0	$8, $12
+	mfc0	$11, $12
+	lui	$8, 0x8000		/* CU3 */
 	nop
-	nop
-	or	$8, 0x80000000		/* set CU3 bit */
+	or	$8, $8, $11
 	mtc0	$8, $12
 	nop
 	nop
@@ -260,11 +260,14 @@ skip_iram:
 
 skip_dram:
 	/* ------------------------------------------------------------------
-	 * 7. Clear CCTL — re-enables normal cache operation.
-	 *    The COP3 window registers remain active; the on-chip SRAM now
-	 *    serves instruction fetches from the programmed ranges.
+	 * 7. Clear CCTL and restore the caller's CP0 Status.
+	 *    The windows stay active independently of COP3 access.
 	 * ------------------------------------------------------------------ */
 	mtc0	$0, $20			/* CCTL = 0 */
+	nop
+	nop
+	mtc0	$11, $12
+	nop
 	nop
 	nop
 

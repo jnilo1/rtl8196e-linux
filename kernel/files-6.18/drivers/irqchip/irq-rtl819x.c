@@ -29,7 +29,7 @@
 #include <linux/io.h>
 #include <linux/rtl819x_intc_stats.h>
 
-#define DRV_VERSION "1.3"
+#define DRV_VERSION "1.4"
 
 /*
  * Dispatch statistics, no longer read in-tree since the rtl819x watchdog
@@ -226,17 +226,17 @@ static void realtek_soc_irq_handler(struct irq_desc *desc)
 
 	chained_irq_enter(chip, desc);
 
-	/* Read interrupt state */
+	/* TC0 is serviced on IP7 and has no handler in the cascaded domain. */
 	mask = ic_r32(REALTEK_IC_REG_MASK);
 	status = ic_r32(REALTEK_IC_REG_STATUS);
-	pending = mask & status;
+	pending = mask & status & ~BIT(REALTEK_HW_TC0_BIT);
 
 	/*
 	 * issue #99 flight-recorder taps. `empty` records a chained entry that
 	 * found nothing pending after masking. That happens during a storm, but
-	 * also in normal operation: one parent invocation drains every bit of a
-	 * simultaneous snapshot, and the sibling parent latched meanwhile then
-	 * enters with an empty one. Only a sustained rate is a storm signal.
+	 * also in normal operation: one parent drains all cascaded bits of a
+	 * simultaneous snapshot, and the sibling parent may then see an empty
+	 * snapshot. Only a sustained rate is a storm signal.
 	 * The per-bit count/last_seen_j pairs name which line was active in the
 	 * final seconds before a panic. Two u32 stores next to MMIO reads.
 	 */

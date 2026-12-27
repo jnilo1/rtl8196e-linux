@@ -6,12 +6,12 @@
 
 | Current state | Authoritative value |
 |---|---|
-| **Current implementation** | `irq-rtl819x` v1.3 |
-| **Audited code** | driver 1.2 (`DRV_VERSION` in `irq-rtl819x.c`) |
-| **Last audit pass** | 2026-07-22 — A3, targeted diagnostic-hygiene review |
+| **Current implementation** | `irq-rtl819x` v1.4 |
+| **Audited code** | Driver 1.4 for IRQ-011 |
+| **Last audit pass** | 2026-12-26 — architecture conformance review |
 | **Last fully audited baseline** | v1.1 (A2 plus implemented recommendations) |
-| **Post-baseline changes** | v1.2 corrects CPU-line labels/counters and diagnostic semantics; v1.3 routes PCIe (GIMR bit 21) to the IP2 cascade, masked until a driver requests it; the other routes and the interrupt data path are unchanged |
-| **Validation state** | A2 boot-verified on target; A3 independently reviewed with no security/runtime defect |
+| **Post-baseline changes** | v1.2 corrects CPU-line labels and telemetry. v1.3 routes PCIe to IP2. v1.4 excludes TC0 from cascaded dispatch. |
+| **Validation state** | A2 boot-verified on target. IRQ-011 was identified by source review. Validation under interrupt load on silicon is pending. |
 | **Maintained kernels** | Linux 6.18 and 7.3, identical source |
 | **Current finding registry** | §4 |
 | **Scope** | interrupt controller, arch dispatcher/diagnostics, DT parent routing |
@@ -25,6 +25,7 @@
 | A2 | 2026-06-12 | v1.0 → v1.1 | IRQ-008/009 fixed; IRQ-010 accepted; IRQ-S01/S02 implemented | build and target boot/interrupt check |
 | A3 | 2026-07-22 | v1.1 → v1.2 | corrected IP3/IP4 labels, TC0 counter and telemetry meaning; no routing change | targeted independent source review |
 | R1 | 2026-12-16 | v1.2 → v1.3 | contributed PCIe routing reviewed at merge: bit 21 is PCIE0 in the vendor `bspchip.h`, its IRR2 field starts at bit 20, the cascade dispatches only `GIMR & GISR` | build on both lines, boot and Ethernet bench on a single-port board |
+| R2 | 2026-12-26 | v1.3 → v1.4 | IRQ-011 excludes TC0 from the cascaded pending mask | source review |
 
 A2 superseded the A1 document; the legacy IDs are kept in §4 with statuses
 re-verified against the A2 baseline.
@@ -46,11 +47,11 @@ driver's problem, not an INTC vulnerability.
   touching `BIT(hwirq)`.
 - **GIMR RMW locking.** Mask/unmask take `raw_spin_lock_irqsave` around the
   read-modify-write. The GISR ack is a single lock-free W1C write.
-- **Chained-handler flow.** `chained_irq_enter`/`exit` bracket the dispatch;
-  `pending = GIMR & GISR` never dispatches a masked source; an unmapped pending
-  bit hits `pr_warn_ratelimited`, not a NULL dispatch.
+- **Chained-handler flow.** `chained_irq_enter`/`exit` bracket the dispatch.
+  The pending mask intersects GIMR with GISR and excludes TC0. An unmapped
+  pending child triggers `pr_warn_ratelimited`.
 - **Cross-IP drain is benign and intentional.** The three chained parents
-  (IP2/IP3/IP4) share one handler that drains every pending bit, so a sibling
+  (IP2/IP3/IP4) share one handler that drains every pending cascaded bit, so a sibling
   IP invocation may find `pending == 0` (enter/exit, no loop). Single core with
   IRQs disabled in the handler: no double dispatch. `__ffs` services the lowest
   bit first — UART0 (12), UART1 (13), switch (15) — which keeps the
@@ -130,6 +131,7 @@ found.
 | IRQ-008 | info | fixed (2026-06-12) | no SPDX line; 4-space indentation |
 | IRQ-009 | info | fixed (2026-06-12) | irq domain not removed on the no-parent error path |
 | IRQ-010 | info | accepted | virq cache redundant with the legacy revmap; keep, don't extend |
+| IRQ-011 | high | fixed (v1.4) | A TC0 event pending during a cascade could be sent to an unrequested child IRQ and leave GIMR bit 8 masked. Cascaded dispatch now excludes TC0. |
 | IRQ-S01, IRQ-S02 | — | implemented (2026-06-12) | SPDX + retab; `irq_domain_remove()` on the error path (§2) |
 
 ---

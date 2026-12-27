@@ -46,8 +46,9 @@ struct rtl819x_intc_stats {
 
 	/*
 	 * CPU IP7 assertions, counted by plat_irq_dispatch(). TC0 is the only
-	 * IP7 source on this SoC, so this — not count[8] — is the clockevent
-	 * interrupt count. Validate against IRQ 7 in /proc/interrupts.
+	 * IP7 source on this SoC, so this is the clockevent interrupt count.
+	 * Linux 7.3 can show zero for IRQ7 in /proc/interrupts because the MIPS
+	 * CPU IRQ handler increments the per-CPU count without tot_count.
 	 */
 	u32 ip7;
 
@@ -55,11 +56,8 @@ struct rtl819x_intc_stats {
 	 * Dispatches per GISR bit, counted inside the chained IP2/IP3/IP4
 	 * handler only.
 	 *
-	 * count[8] (TC0) IS NOT A TICK COUNT. TC0 is routed to CPU IP7 and
-	 * requested directly by the timer driver, so it never traverses this
-	 * handler. The occasional non-zero value is incidental sampling: the
-	 * handler entered for another source and happened to observe GISR
-	 * bit 8 set. Use @ip7 for clockevent health.
+	 * The cascade excludes TC0, so count[8] stays zero. Use @ip7 for
+	 * clockevent health.
 	 */
 	u32 count[RTL819X_INTC_NR_LINES];
 
