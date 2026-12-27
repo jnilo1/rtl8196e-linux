@@ -39,7 +39,7 @@ built with the toolchain of v1.5.0 or v1.5.1 can crash; see "Fixed".
   no longer loads a cache line, and the I-cache is indexed by the physical address. The
   TCP peer announces a 256 KiB window instead of 64. On nineteen released gateway
   kernels the RMS error is 3 % for TCP TX, 2 % for UDP TX and 4 % for UDP RX (22 %
-  before). The keys of `costs.json` change. Predictions made with the former model do
+  before, on thirteen of them). The keys of `costs.json` change. Predictions made with the former model do
   not compare with new ones.
 - `tests/qemu/nat`: `nat.py` and `calibrate.py` run each case four times (`--passes`), with
   another memory layout each time, and print the mean and the standard deviation; each
@@ -73,7 +73,8 @@ built with the toolchain of v1.5.0 or v1.5.1 can crash; see "Fixed".
 - Kernels for a classic R3000 keep their own CPU probe and TLB flush boundary.
 - `spi-rtl819x` v1.4: the parent clock is the DRAM clock (`dramclk`, 156.25 MHz), not
   the 200 MHz LX bus. The flash of the two boards runs at 25.9 MHz; it ran at 19.4
-  while the driver reported 25. A board devicetree that keeps
+  while the driver reported 25. This was measured on a Lidl gateway; for the Sengled board
+  it assumes the same DRAM clock. A board devicetree that keeps
   `spi-max-frequency = <25000000>` stays at 19.4 MHz.
 - `rtl819x-wdt` v1.13: the `last reset:` line reads the strap register, through a new
   `realtek,syscon` property of the watchdog node. It says `power-on` or `watchdog
