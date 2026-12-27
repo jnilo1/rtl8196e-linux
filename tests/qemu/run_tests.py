@@ -19,6 +19,10 @@ cable is captured to a pcap. What build.sh writes to OUT is booted:
   dmem   dmem.elf alone, no kernel: the SDRAM -> D-MEM copy sequence of
          imem.S and what it relies on; the verdict is read on the console
 
+Limits (README.md, "The model"): no throughput is measured, see nat/ for that;
+QEMU does not model L2 or VLAN switching between ports; the test kernels have
+nothing in I-MEM.
+
   run_tests.py [--qemu PATH] [--out DIR] [--logs DIR] [TEST...]
 
 Exit code 0 when every selected test passes, 1 otherwise. Python 3.8+ and the
