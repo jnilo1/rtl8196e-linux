@@ -9,7 +9,7 @@
 | **Audited code** | driver 2.24 |
 | **Last audit pass** | 2026-07-30 — A4, LED functional validation/fix |
 | **Last fully audited baseline** | v2.23 |
-| **Post-baseline changes** | v2.24: board-aware true LAN LED off (ETHDRV-016); v2.25: every member port brought up (PHY init, carrier, PHY-interface watchdog), reviewed at merge (R1); v2.26: optional second interface (`CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off), reviewed at merge (R2); with the option off, no datapath change; v2.27: opt-in TCP RX checksum (`CONFIG_RTL8196E_ETH_RX_CSUM_TCP`, default off, §1.3); with it off, no code change; `NETIF_F_RXCSUM` on the second interface (§1.3) |
+| **Post-baseline changes** | v2.24: board-aware true LAN LED off (ETHDRV-016); v2.25: every member port brought up (PHY init, carrier, PHY-interface watchdog), reviewed at merge (R1); v2.26: optional second interface (`CONFIG_RTL8196E_ETH_MULTI_IFACE`, default off), reviewed at merge (R2); with the option off, no datapath change; v2.27: opt-in TCP RX checksum (`CONFIG_RTL8196E_ETH_RX_CSUM_TCP`, default off, §1.3); with it off, no code change; `NETIF_F_RXCSUM` on the second interface (§1.3); v2.28: TX-reclaim timer armed on every xmit (ETHDRV-017) |
 | **Validation state** | A2 hardening bench/field evidence plus A3 static revalidation; A4 true-off mechanism visually validated on Lidl and compiled for both boards and both kernel lines; Sengled G4 not yet visually checked |
 | **Maintained kernels** | Linux 6.18 and 7.3, identical driver source |
 | **Current finding registry** | §4 |
@@ -188,6 +188,7 @@ plus the one integrity reversal in §1.3.
 | ETHDRV-014 | ROBUSTNESS | low | fixed v2.14 | with TX_ALL_DONE masked, a TX queue stopped while no RX arrives had no reclaim path until the 10 s netdev watchdog |
 | ETHDRV-015 | ROBUSTNESS (correctness) | **high** | fixed v2.15 | the RUNOUT storm is self-sustaining regardless of how the desync is entered, and the NAPI poll had no escape |
 | ETHDRV-016 | FUNCTIONAL | low | fixed v2.24 | `led_mode=off` left the LAN LED visibly DIM |
+| ETHDRV-017 | ROBUSTNESS | low | fixed v2.28 | a sender asleep on its full send buffer was not woken while no RX arrived |
 
 ### ETHDRV-007 — eth re-cleared GPIO-owned mux fields on every open (medium)
 
@@ -336,6 +337,33 @@ supplies Lidl B6 and Sengled G4 B2; no pad is hard-coded. Visually
 confirmed dark on Lidl; both overlays build the same source and both board
 DTBs compile. Slow-path sysfs/recovery change only.
 
+### ETHDRV-017 — a sender asleep on its full send buffer was not woken (low)
+
+A sent skb stays charged to its socket until it is freed. `start_xmit`
+reclaims the descriptors but parks up to 64 skbs on the defer list, which
+only the NAPI poll empties, and the last skbs sent stay on the ring until the
+next xmit or poll. The poll runs on RX, or from the TX-reclaim timer, which
+was armed only when the queue stopped. A UDP sender can reach `SO_SNDBUF`
+first (180,224 bytes by default, 2,240 per full-size skb). It then sleeps in
+`sock_alloc_send_pskb()` until less than half of it is in use, with the queue
+running and no timer armed, so until a frame arrives.
+
+Reproduced under QEMU on an RX-silent link: sending stopped until a frame was
+received, with 37 sent skbs on the ring and 11 on the defer list in one case;
+there was no stall with a frame every few milliseconds. TCP is not expected to be
+affected: its ACKs are RX.
+
+**Resolution (v2.28).** Every xmit arms the timer (still
+`timer_pending()`-guarded). Its callback kicks a poll only if none has run since
+the timer was armed: an unconditional kick cost about 3 % of TCP TX in the QEMU
+cost model. It re-arms while the TX ring or the defer list holds skbs and an
+interface has carrier. The deep-reset worker deletes the timer before it stops
+the switch clock, because the callback writes `CPUIIMR`.
+
+Checked under QEMU on both kernel lines only: no stall in 12 runs, against 8 of
+12 without the fix. Not run on a board yet. Under these conditions a sender with
+a 140 KiB send buffer waits up to 20 ms for each wake-up.
+
 ---
 
 ## 2b. Independent re-audit A2 (2026-07-17, driver 2.18 → 2.23)
@@ -422,7 +450,7 @@ are administrative inputs.
 | RX | at most `budget` descriptors; one replacement skb per delivered frame; packet-data invalidate plus pkthdr/mbuf writeback-invalidate on rearm; GRO and 2 ms NAPI IRQ deferral retain the measured batching gain |
 | TX | opportunistic reclaim bounded by the 127 usable ring slots; packet cache writeback required for non-coherent DMA; TXFD MMIO pulses coalesced and drained at `xmit_more` batch end |
 | TX skb release | xmit-side deferred list capped at 64 entries and drained by NAPI; beyond the cap, immediate release |
-| Background | switch watchdog: a few MMIO reads once per second; link polling disabled by default; the 4 ms reclaim timer exists only while the TX queue is stopped |
+| Background | switch watchdog: a few MMIO reads once per second; link polling disabled by default; the reclaim timer (4 ms, or 20 ms while the queue runs) exists only while the interface sends (v2.28; before, only while the TX queue was stopped) |
 | Recovery/open | table walks and the ~650 ms silicon reset run only in process context; `open()` ~30 ms |
 
 The remaining throughput ceiling is architectural (per-packet skb

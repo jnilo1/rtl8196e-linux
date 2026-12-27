@@ -75,6 +75,7 @@ static inline void rtl8196e_ring_set_rx_dev(struct rtl8196e_ring *ring, u32 port
 #endif
 
 int rtl8196e_ring_tx_free_count(struct rtl8196e_ring *ring);
+bool rtl8196e_ring_tx_empty(struct rtl8196e_ring *ring);
 void rtl8196e_ring_panic_snapshot(struct rtl8196e_ring *ring,
 				  u32 *rx_idx, u32 *rx_desc,
 				  u32 *tx_prod, u32 *tx_cons,

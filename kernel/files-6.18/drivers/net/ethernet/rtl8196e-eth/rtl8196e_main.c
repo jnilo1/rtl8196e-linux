@@ -29,7 +29,7 @@
 #include "rtl8196e_regs.h"
 
 #define RTL8196E_DRV_NAME "rtl8196e-eth"
-#define RTL8196E_DRV_VERSION "2.27"
+#define RTL8196E_DRV_VERSION "2.28"
 
 #define RTL8196E_TX_DESC      128
 #define RTL8196E_RX_DESC      128
@@ -42,10 +42,13 @@
  * Software TX-reclaim timer period. The TX_ALL_DONE IRQ is left masked (TX
  * reclaim runs in start_xmit and NAPI poll for throughput), so a TX queue that
  * stops (ring-full XOFF or BQL byte-limit XOFF) while no RX is arriving has no
- * path to reclaim its in-flight descriptors before the 10 s netdev watchdog.
- * This short timer polls reclaim in exactly that window.
+ * path to reclaim its in-flight descriptors before the 10 s netdev watchdog,
+ * and a sender asleep on its full send buffer has none at all.
+ * This short timer polls reclaim in those windows.
  */
 #define RTL8196E_TX_RECLAIM_MS 4
+/* Same timer while the queue runs: only a sender asleep on its buffer waits for it. */
+#define RTL8196E_TX_RECLAIM_RUN_MS 20
 
 /*
  * Switch-core RX-runout recovery. The switch RX engine and the driver rx_idx
@@ -171,6 +174,7 @@ struct rtl8196e_priv {
 	u32 isr_burst_max;	/* high-water of isr_burst */
 	u32 poll_cnt;		/* NAPI poll invocations */
 	u32 poll_last_j;	/* jiffies at last poll entry */
+	u32 tx_reclaim_poll_cnt;	/* poll_cnt when tx_reclaim_timer was armed */
 	u32 poll_delivered;	/* packets delivered by the poll (sum, wraps) */
 	u32 kick_txreclaim;	/* tx-reclaim timer napi_schedule kicks */
 	u32 kick_txreclaim_j;	/* jiffies at last tx-reclaim kick */
@@ -519,6 +523,14 @@ static void rtl8196e_wan_update_carrier(struct rtl8196e_priv *priv)
 	netif_carrier_off(wan);
 }
 
+/* True while an interface that sends through the shared TX ring has carrier. */
+static bool rtl8196e_any_carrier(struct rtl8196e_priv *priv)
+{
+	struct net_device *wan = rtl8196e_wan(priv);
+
+	return netif_carrier_ok(priv->ndev) || (wan && netif_carrier_ok(wan));
+}
+
 static void rtl8196e_wan_carrier_off(struct rtl8196e_priv *priv)
 {
 	if (rtl8196e_wan(priv))
@@ -555,37 +567,58 @@ static void rtl8196e_link_timer_fn(struct timer_list *t)
  * Software TX-reclaim path for the no-RX stall. With the TX_ALL_DONE IRQ
  * masked, a stopped TX queue with no RX traffic has nothing to drive reclaim:
  * start_xmit is no longer called (queue stopped) and NAPI is RX-woken, so the
- * queue sits stopped until the 10 s netdev watchdog fires tx_timeout. Arm this
- * timer whenever the queue stops; the callback kicks a NAPI poll (which
- * reclaims, runs netdev_completed_queue and wakes / un-freezes the queue), and
- * the poll re-arms it while the queue stays stopped. Once the queue moves again
- * the timer simply lapses — bounded, never runs on a draining queue. This keeps
- * a purely-TX or low-RX workload from stalling until the netdev watchdog.
+ * queue sits stopped until the 10 s netdev watchdog fires tx_timeout.
+ *
+ * A running queue needs it too. A sent skb stays charged to its socket until it
+ * is freed, on the TX ring or on the defer list. A sender that reaches SO_SNDBUF
+ * sleeps before BQL or the ring stops the queue; it then sends nothing more, and
+ * without RX nothing frees the skbs it waits for.
+ *
+ * So every xmit arms this timer. A NAPI poll reclaims, empties the defer list,
+ * runs netdev_completed_queue and wakes the queue; the callback kicks one only
+ * if none has run since the timer was armed. With RX traffic it therefore never
+ * forces a poll, which would cut the GRO batching short. The callback re-arms
+ * while sent skbs are still held, the poll while the queue is stopped; otherwise
+ * the timer lapses, so an idle interface has none.
  */
-static void rtl8196e_arm_tx_reclaim(struct rtl8196e_priv *priv)
+static void rtl8196e_arm_tx_reclaim(struct rtl8196e_priv *priv, bool stopped)
 {
+	unsigned long expires = jiffies +
+		msecs_to_jiffies(stopped ? RTL8196E_TX_RECLAIM_MS :
+					   RTL8196E_TX_RECLAIM_RUN_MS);
+
 	/*
-	 * Arm only if not already pending. This is called from the TX hot path
-	 * (start_xmit and the NAPI-poll re-arm) every time the queue is found
-	 * stopped, which under load is most packets; an unconditional mod_timer()
-	 * there re-inserts the timer per packet and measurably costs TX
-	 * throughput on this CPU. With the guard the timer still fires within one
-	 * RTL8196E_TX_RECLAIM_MS window — enough to break a no-RX stall — but is
-	 * free once armed. timer_pending() + mod_timer() is not atomic, but this
+	 * Arm only if not already pending, or to bring the expiry forward when
+	 * the queue stops while the longer delay runs. This is called from the TX hot path
+	 * for every packet; an unconditional mod_timer() there re-inserts the
+	 * timer each time and measurably costs TX throughput on this CPU. With
+	 * the guard the timer still fires within one window — enough to break a
+	 * no-RX stall — but is free once armed. timer_pending() + mod_timer() is not atomic, but this
 	 * is a UP platform and a rare double-arm is harmless.
 	 */
 	if (!READ_ONCE(priv->swcore_recovery_failed) &&
-	    !timer_pending(&priv->tx_reclaim_timer))
-		mod_timer(&priv->tx_reclaim_timer,
-			  jiffies + msecs_to_jiffies(RTL8196E_TX_RECLAIM_MS));
+	    (!timer_pending(&priv->tx_reclaim_timer) ||
+	     time_after(priv->tx_reclaim_timer.expires, expires))) {
+		priv->tx_reclaim_poll_cnt = priv->poll_cnt;
+		mod_timer(&priv->tx_reclaim_timer, expires);
+	}
 }
 
 static void rtl8196e_tx_reclaim_timer_fn(struct timer_list *t)
 {
 	struct rtl8196e_priv *priv = timer_container_of(priv, t, tx_reclaim_timer);
+	bool kick, stopped;
 
-	if (netif_running(priv->ndev) &&
-	    !READ_ONCE(priv->swcore_recovery_failed)) {
+	if (!netif_running(priv->ndev) ||
+	    READ_ONCE(priv->swcore_recovery_failed))
+		return;
+
+	/*
+	 * If a poll has run since the timer was armed, it freed what was sent
+	 * before it. Only look again for what was sent after it.
+	 */
+	kick = priv->poll_cnt == priv->tx_reclaim_poll_cnt;
+	if (kick) {
 		/*
 		 * record-v8 tap: count the tx-reclaim NAPI kicks. This path now
 		 * masks the device IRQs before publishing NAPI_STATE_SCHED
@@ -596,6 +629,26 @@ static void rtl8196e_tx_reclaim_timer_fn(struct timer_list *t)
 		priv->kick_txreclaim++;
 		priv->kick_txreclaim_j = (u32)jiffies;
 		rtl8196e_napi_kick(priv);
+	}
+
+	/*
+	 * A packet sent just before this expiry found the timer still pending
+	 * and did not arm it. Look again while sent skbs are held; with the link
+	 * down nothing would complete. A stopped queue keeps the timer in any
+	 * case, as in the poll.
+	 */
+	stopped = netif_xmit_stopped(netdev_get_tx_queue(priv->ndev, 0));
+	if (stopped ||
+	    ((!rtl8196e_ring_tx_empty(priv->ring) ||
+	      !skb_queue_empty(&priv->tx_defer_list)) &&
+	     rtl8196e_any_carrier(priv))) {
+		rtl8196e_arm_tx_reclaim(priv, stopped);
+		/*
+		 * The poll just kicked runs after this. Count it now, or the
+		 * next expiry takes it for RX traffic and skips its turn.
+		 */
+		if (kick)
+			priv->tx_reclaim_poll_cnt++;
 	}
 }
 
@@ -1013,7 +1066,7 @@ static netdev_tx_t rtl8196e_start_xmit(struct sk_buff *skb, struct net_device *n
 					     &was_empty);
 		if (ret < 0) {
 			netif_stop_queue(ndev);
-			rtl8196e_arm_tx_reclaim(priv);
+			rtl8196e_arm_tx_reclaim(priv, true);
 			return NETDEV_TX_BUSY;
 		}
 	}
@@ -1049,13 +1102,17 @@ static netdev_tx_t rtl8196e_start_xmit(struct sk_buff *skb, struct net_device *n
 		netif_stop_queue(ndev);
 
 	/*
-	 * If this xmit left the queue stopped — driver ring-full XOFF above or
-	 * BQL byte-limit XOFF from netdev_sent_queue() — arm the software
-	 * reclaim timer so a no-RX stall cannot wait for the 10 s watchdog.
+	 * Without RX, only the software reclaim timer frees this skb: arm it
+	 * whether this xmit left the queue stopped (driver ring-full XOFF above
+	 * or BQL byte-limit XOFF from netdev_sent_queue()) or running, because
+	 * the sender may now sleep on its socket's send buffer. The timer is
+	 * nearly always pending under load: test it here to save the call.
 	 */
 	if (unlikely(netif_xmit_stopped(netdev_get_tx_queue(ndev, 0)))) {
 		priv->tx_xoff_seen_xmit++;
-		rtl8196e_arm_tx_reclaim(priv);
+		rtl8196e_arm_tx_reclaim(priv, true);
+	} else if (!timer_pending(&priv->tx_reclaim_timer)) {
+		rtl8196e_arm_tx_reclaim(priv, false);
 	}
 
 	return NETDEV_TX_OK;
@@ -1148,6 +1205,8 @@ static void rtl8196e_swcore_reset_work_fn(struct work_struct *work)
 
 	netif_stop_queue(ndev);
 	napi_disable(&priv->napi);
+	/* Its callback writes CPUIIMR, which must not happen with the switch clock off. */
+	timer_delete_sync(&priv->tx_reclaim_timer);
 	rtl8196e_hw_disable_irqs(&priv->hw);
 	rtl8196e_hw_stop(&priv->hw);
 
@@ -1285,7 +1344,7 @@ static int rtl8196e_poll(struct napi_struct *napi, int budget)
 	 */
 	if (unlikely(netif_xmit_stopped(netdev_get_tx_queue(priv->ndev, 0)))) {
 		priv->tx_xoff_seen_poll++;
-		rtl8196e_arm_tx_reclaim(priv);
+		rtl8196e_arm_tx_reclaim(priv, true);
 	}
 
 	/*
